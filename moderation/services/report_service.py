@@ -4,6 +4,30 @@ from django.utils import timezone
 from ..models import Report
 
 
+class SelfReportError(Exception):
+    """Raised if a user somehow tries to report themselves (the UI never
+    offers this link on your own profile, but the view double-checks it
+    here too rather than trusting the frontend alone)."""
+
+
+def submit_report(*, reporter, reported_user, form) -> Report:
+    """Create a Report from a member against another member.
+
+    `form` must already be validated (form.is_valid() already returned
+    True). Always saves with status="open" -- this function only creates
+    the report, it never resolves it (see resolve_report() below for the
+    admin side of that).
+    """
+    if reporter.id == reported_user.id:
+        raise SelfReportError("You can't report yourself.")
+
+    report = form.save(commit=False)
+    report.reporter = reporter
+    report.reported_user = reported_user
+    report.save()
+    return report
+
+
 def resolve_report(report: Report, action: str, admin_user) -> Report:
     """
     Mutates the Report AND the reported user's MemberStanding -- the same

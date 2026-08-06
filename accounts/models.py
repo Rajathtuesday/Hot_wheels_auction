@@ -88,10 +88,21 @@ class MemberStanding(models.Model):
     dispute_count = models.PositiveIntegerField(default=0)
 
     def apply_warning(self):
+        """Increment this member's warning count by one. Called from
+        moderation.services.report_service.resolve_report() when an admin
+        resolves a Report with action="warn". Does not suspend the account
+        by itself -- warnings are just a count, an admin decides separately
+        if/when enough of them justifies a suspend()."""
         self.warning_count = models.F("warning_count") + 1
         self.save(update_fields=["warning_count"])
 
     def suspend(self, reason, by_user=None):
+        """Suspend this member's account, recording why and who did it.
+        Called from moderation.services.report_service.resolve_report()
+        when an admin resolves a Report with action="suspend". This model
+        only records the suspended state -- it's up to the rest of the app
+        (not built yet) to actually check is_suspended and block a
+        suspended member from bidding/listing."""
         from django.utils import timezone
         self.is_suspended = True
         self.suspended_at = timezone.now()

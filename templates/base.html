@@ -1,0 +1,27 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{% block title %}Hot Wheels Auctions{% endblock %}</title>
+<link rel="stylesheet" href="{% static 'css/theme.css' %}">
+<script src="https://unpkg.com/htmx.org@1.9.12" defer></script>
+</head>
+<body>
+<header class="site">
+  <a class="brand" href="{% url 'listings:list' %}">Hot Wheels Auctions</a>
+  <nav>
+    {% if user.is_authenticated %}
+      <a href="{% url 'listings:submit' %}">List a car</a>
+      <a href="{% url 'listings:my_listings' %}">My listings</a>
+      <a href="{% url 'accounts:logout' %}">Log out ({{ user.phone }})</a>
+    {% else %}
+      <a href="{% url 'accounts:request_otp' %}">Log in / Register</a>
+    {% endif %}
+  </nav>
+</header>
+<div class="wrap">
+{% block content %}{% endblock %}
+</div>
+</body>
+</html>

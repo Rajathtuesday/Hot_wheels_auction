@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}My listings{% endblock %}
+{% block content %}
+<h1>My listings</h1>
+{% if not listings %}
+  <p>You haven't listed anything yet. <a href="{% url 'listings:submit' %}">List a car</a>.</p>
+{% endif %}
+{% for listing in listings %}
+  <div class="card">
+    <a class="title" href="{% url 'listings:detail' listing.pk %}">{{ listing.title }}</a>
+    <div class="meta">{{ listing.get_status_display }}
+      {% if listing.current_high_bid_amount %} · Current bid ₹{{ listing.current_high_bid_amount }}{% endif %}
+    </div>
+  </div>
+{% endfor %}
+{% endblock %}

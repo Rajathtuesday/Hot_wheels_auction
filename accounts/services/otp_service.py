@@ -1,0 +1,99 @@
+# accounts/services/otp_service.py
+import random
+from datetime import timedelta
+
+from django.conf import settings
+from django.contrib.auth.hashers import check_password, make_password
+from django.utils import timezone
+
+from core.services.sms_client import send_sms
+from ..models import MemberStanding, PhoneOTP, User
+
+
+class OTPRequestThrottled(Exception):
+    """A code was already requested very recently -- distinct from the
+    django_ratelimit layer at the view, this is a business-rule cooldown
+    (don't let someone spam-resend and burn through SMS credits)."""
+
+
+class OTPInvalid(Exception):
+    """Raised for a wrong code, or when there's no pending (unconsumed,
+    unexpired) code for the phone number at all -- e.g. it was already
+    used, or none was ever requested."""
+
+
+class OTPExpired(Exception):
+    """Raised when the most recent code for this phone exists but its
+    expires_at has already passed (see settings.OTP_VALIDITY_MINUTES)."""
+
+
+class OTPTooManyAttempts(Exception):
+    """Raised once a code's wrong-guess count reaches settings.OTP_MAX_ATTEMPTS
+    -- caps brute-forcing a short numeric OTP. The caller has to request a
+    fresh code; this one is permanently dead even if the validity window
+    hasn't expired yet."""
+
+
+RESEND_COOLDOWN = timedelta(seconds=30)
+
+
+def request_otp(phone: str, ip: str = "") -> PhoneOTP:
+    """Generate and "send" (see core.services.sms_client) a fresh OTP code
+    for a phone number.
+
+    Enforces a short cooldown (RESEND_COOLDOWN) against the SAME phone
+    requesting another code while an unconsumed one is still outstanding --
+    a business-rule guard distinct from the per-IP/per-phone rate limits
+    already applied at the view layer, this one exists specifically so a
+    user mashing "resend" doesn't burn through SMS credits for no reason.
+
+    Does not return the plaintext code -- it only ever leaves this function
+    via the SMS itself (or the console log, in DEBUG). Raises
+    OTPRequestThrottled if the cooldown hasn't elapsed yet.
+    """
+    recent = PhoneOTP.objects.filter(phone=phone, consumed_at__isnull=True).order_by("-created_at").first()
+    if recent and (timezone.now() - recent.created_at) < RESEND_COOLDOWN:
+        raise OTPRequestThrottled("Wait a few seconds before requesting another code.")
+
+    code = f"{random.randint(0, 10 ** settings.OTP_LENGTH - 1):0{settings.OTP_LENGTH}d}"
+    otp = PhoneOTP.objects.create(
+        phone=phone,
+        code_hash=make_password(code),
+        expires_at=timezone.now() + timedelta(minutes=settings.OTP_VALIDITY_MINUTES),
+        requested_ip=ip,
+    )
+    send_sms(phone, f"Your Hot Wheels Auctions code is {code}. Valid for {settings.OTP_VALIDITY_MINUTES} minutes.")
+    return otp
+
+
+def verify_otp(phone: str, code: str) -> User:
+    """Verifies the most recent unconsumed code for this phone. On success,
+    creates the User (+ MemberStanding) if this is their first successful
+    verification -- registration and login share this exact path, there's
+    no separate "sign up" step beyond verifying your phone for the first time."""
+    otp = PhoneOTP.objects.filter(phone=phone, consumed_at__isnull=True).order_by("-created_at").first()
+    if otp is None:
+        raise OTPInvalid("No pending code for this number, request a new one.")
+
+    if timezone.now() >= otp.expires_at:
+        raise OTPExpired("This code has expired, request a new one.")
+
+    if otp.attempts >= settings.OTP_MAX_ATTEMPTS:
+        raise OTPTooManyAttempts("Too many incorrect attempts, request a new code.")
+
+    if not check_password(code, otp.code_hash):
+        otp.attempts += 1
+        otp.save(update_fields=["attempts"])
+        raise OTPInvalid("Incorrect code.")
+
+    otp.consumed_at = timezone.now()
+    otp.save(update_fields=["consumed_at"])
+
+    user, created = User.objects.get_or_create(phone=phone, defaults={"phone_verified_at": timezone.now()})
+    if not created and user.phone_verified_at is None:
+        user.phone_verified_at = timezone.now()
+        user.save(update_fields=["phone_verified_at"])
+    if created:
+        MemberStanding.objects.create(user=user)
+
+    return user

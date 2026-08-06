@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}{{ listing.title }}{% endblock %}
+{% block content %}
+<h1>{{ listing.title }}</h1>
+<p>{{ listing.description }}</p>
+<p class="meta">Condition: {{ listing.get_condition_display }} · Seller: {{ listing.seller.phone }}
+  {% if user.is_authenticated and user.id != listing.seller_id %}
+    · <a href="{% url 'moderation:submit_report' listing.seller_id %}">Report seller</a>
+  {% endif %}
+</p>
+
+<div id="current-bid" hx-get="{% url 'listings:current_bid_partial' listing.pk %}" hx-trigger="every 7s" hx-swap="innerHTML">
+  {% include "listings/_current_bid.html" %}
+</div>
+
+{% if listing.status == "live" %}
+  {% if user.is_authenticated %}
+    {% if user.id == listing.seller_id %}
+      <p class="meta">You can't bid on your own listing.</p>
+    {% else %}
+      <h2>Place a bid</h2>
+      <form id="bid-form">
+        <p>
+          <label for="bid-amount">Amount (₹)</label>
+          <input type="number" step="0.01" id="bid-amount" required>
+        </p>
+        <div class="cf-turnstile" data-sitekey="{{ TURNSTILE_SITE_KEY }}" data-callback="onBidTurnstile"></div>
+        <button type="submit">Bid</button>
+      </form>
+      <p id="bid-result"></p>
+      <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+      <script>
+        let bidToken = "";
+        function onBidTurnstile(token) { bidToken = token; }
+        function getCookie(name) {
+          const match = document.cookie.match('(^|;)\\s*' + name + '\\s*=\\s*([^;]+)');
+          return match ? match.pop() : '';
+        }
+        document.getElementById('bid-form').addEventListener('submit', function (e) {
+          e.preventDefault();
+          const amount = document.getElementById('bid-amount').value;
+          fetch("{% url 'bidding:place_bid' listing.pk %}", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-CSRFToken": getCookie('csrftoken') },
+            body: JSON.stringify({ amount: amount, turnstile_token: bidToken }),
+          })
+            .then(r => r.json().then(data => ({ ok: r.ok, data })))
+            .then(({ ok, data }) => {
+              const result = document.getElementById('bid-result');
+              if (ok) {
+                result.textContent = "Bid accepted!";
+                result.className = "msg-success";
+                htmx.trigger("#current-bid", "load");
+              } else {
+                result.textContent = data.error || "Bid failed.";
+                result.className = "msg-error";
+              }
+            });
+        });
+      </script>
+    {% endif %}
+  {% else %}
+    <p><a href="{% url 'accounts:request_otp' %}">Log in</a> to place a bid.</p>
+  {% endif %}
+{% else %}
+  <p class="meta">This auction is {{ listing.get_status_display|lower }}.</p>
+  {% if can_view_contact %}
+    <p><a href="{% url 'listings:contact_reveal' listing.pk %}">View contact details</a></p>
+  {% endif %}
+{% endif %}
+
+<h2>Bid history</h2>
+<table class="bids">
+  {% for bid in bids %}
+    <tr><td>₹{{ bid.amount }}</td><td>{{ bid.bidder.phone }}</td><td>{{ bid.created_at }}</td></tr>
+  {% empty %}
+    <tr><td>No bids yet.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

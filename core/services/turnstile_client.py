@@ -25,8 +25,22 @@ TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverif
 
 
 def verify_turnstile(token: str, remote_ip: str = "") -> bool:
-    """Returns True only on an explicit Cloudflare success response.
-    Any network failure, timeout, or missing token fails closed (False)."""
+    """Ask Cloudflare whether a Turnstile challenge response is genuine.
+
+    Args:
+        token: the client-side widget's response token (submitted by the
+            frontend as e.g. "turnstile_token" in the form/request body).
+        remote_ip: the real visitor IP (use core.utils.get_client_ip, not
+            request.META['REMOTE_ADDR'] directly), passed to Cloudflare as
+            an extra signal, optional.
+
+    Returns:
+        True only on an explicit Cloudflare success response. Everything
+        else -- a missing token, a network failure, a timeout, an HTTP
+        error status, or a JSON response with "success": false -- returns
+        False. There is no "unknown, assume it's fine" outcome here on
+        purpose, see the module docstring above.
+    """
     if not token:
         return False
 

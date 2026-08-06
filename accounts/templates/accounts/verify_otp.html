@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Verify code{% endblock %}
+{% block content %}
+<h1>Enter the code sent to {{ phone }}</h1>
+<form method="post">
+  {% csrf_token %}
+  {{ form.non_field_errors }}
+  {{ form.phone }}
+  <p>
+    <label for="{{ form.code.id_for_label }}">6-digit code</label>
+    {{ form.code }}
+    {{ form.code.errors }}
+  </p>
+  <button type="submit">Verify</button>
+</form>
+<p><a href="{% url 'accounts:request_otp' %}">Use a different number</a></p>
+{% endblock %}

@@ -10,7 +10,9 @@ class HoneypotMixin(forms.Form):
     every field it finds. Cheap, catches a real chunk of unsophisticated
     bot traffic before it ever reaches rate limiting or Turnstile.
     """
-    website = forms.CharField(required=False, widget=forms.TextInput(attrs={"autocomplete": "off", "tabindex": "-1"}))
+    website = forms.CharField(required=False, widget=forms.TextInput(attrs={
+        "autocomplete": "off", "tabindex": "-1", "class": "honeypot-field",
+    }))
 
     def clean_website(self):
         value = self.cleaned_data.get("website")

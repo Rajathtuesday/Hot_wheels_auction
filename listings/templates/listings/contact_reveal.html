@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Contact details{% endblock %}
+{% block content %}
+<h1>{{ listing.title }} — sold for ₹{{ listing.winning_bid_amount }}</h1>
+<p>Arrange handoff/payment directly with the other party. The platform doesn't handle this part yet.</p>
+<div class="card">
+  <div class="meta">Contact</div>
+  <p><strong>{{ counterpart.phone }}</strong>{% if counterpart.whatsapp_number %} · WhatsApp: {{ counterpart.whatsapp_number }}{% endif %}</p>
+</div>
+{% endblock %}

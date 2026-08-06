@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Report a member{% endblock %}
+{% block content %}
+<h1>Report {{ reported_user.phone }}</h1>
+<p class="meta">This is only visible to admin, not public.</p>
+<form method="post">
+  {% csrf_token %}
+  {{ form.non_field_errors }}
+  {% for field in form %}
+    <p>
+      <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+      {{ field }}
+      {{ field.errors }}
+    </p>
+  {% endfor %}
+  <button type="submit">Submit report</button>
+</form>
+{% endblock %}

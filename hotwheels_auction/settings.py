@@ -74,6 +74,12 @@ INSTALLED_APPS = [
 
 AUTH_USER_MODEL = "accounts.User"
 
+# There's no username/password login view in this project -- phone+OTP is
+# the only way in (see accounts/views.py). Without this, @login_required's
+# default redirect target (/accounts/login/) points at a page that doesn't
+# exist here.
+LOGIN_URL = "accounts:request_otp"
+
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
@@ -98,6 +104,7 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
+                "core.context_processors.turnstile",
             ],
         },
     },
@@ -113,7 +120,13 @@ DATABASES = {
     "default": dj_database_url.config(
         default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}",
         conn_max_age=600,
-        ssl_require=os.environ.get("DATABASE_URL") is not None,
+        # Tied to DJANGO_SECURE (a real production-like deployment), NOT to
+        # "is DATABASE_URL set at all" -- a local Postgres install (for
+        # development) has no SSL configured and DATABASE_URL still needs
+        # to be set to use it, forcing SSL there just breaks the connection.
+        # A real remote Postgres (Render, etc.) should carry its own
+        # ?sslmode=require in the URL itself if the provider needs it.
+        ssl_require=_SECURE,
     )
 }
 
@@ -138,7 +151,20 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
-STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
+STATICFILES_DIRS = [BASE_DIR / "static"]  # theme.css lives here -- the one swappable styling layer
+
+# CompressedManifestStaticFilesStorage requires a pre-built manifest (from
+# `manage.py collectstatic`, run as part of the production build, same as
+# Rasova/Silvora's render.yaml) -- every {% static %} tag fails with
+# "Missing staticfiles manifest entry" if that manifest doesn't exist yet,
+# which is always true in local dev and in the test runner. Use the plain
+# (non-manifest) storage in DEBUG so runserver and `manage.py test` both
+# work without needing collectstatic first; switch to the compressed,
+# cache-busting manifest version only in production.
+STATICFILES_STORAGE = (
+    "django.contrib.staticfiles.storage.StaticFilesStorage" if DEBUG
+    else "whitenoise.storage.CompressedManifestStaticFilesStorage"
+)
 
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"  # ListingPhoto uploads. Move to R2/S3 before real launch, local disk is fine for MVP dev.

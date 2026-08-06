@@ -43,14 +43,30 @@ class ShillBidRejected(BidRejected):
 
 
 class ListingNotLive(BidRejected):
-    pass
+    """Raised when the listing doesn't exist, or exists but isn't in the
+    "live" state (still pending approval, already closed, cancelled, etc.)."""
 
 
 class ListingAlreadyClosed(BidRejected):
-    pass
+    """Raised when a bid arrives after closing_time has passed. Genuinely
+    rare in normal use (the frontend hides the bid form once closed), but
+    always possible from a direct API call or a request that was in flight
+    right as the listing closed."""
+
+
+class BidderSuspended(BidRejected):
+    """Raised when the bidder's MemberStanding.is_suspended is True. An
+    admin suspension (see moderation.services.report_service.resolve_report)
+    is meaningless unless something actually enforces it -- this is that
+    enforcement point for bidding."""
 
 
 class BidTooLow(BidRejected):
+    """Raised when the bid doesn't beat the current highest bid (or the
+    starting price, if there's no bid yet) by at least min_increment.
+    Carries the actual minimum_required amount so the caller can show the
+    user exactly what would have been accepted, not just "too low"."""
+
     def __init__(self, minimum_required: Decimal):
         self.minimum_required = minimum_required
         super().__init__(f"Bid must be at least {minimum_required}.")
@@ -58,8 +74,33 @@ class BidTooLow(BidRejected):
 
 @transaction.atomic
 def place_bid(*, listing_id: int, bidder, amount: Decimal, ip_address: str = "") -> Bid:
-    # Lock the Listing row itself -- guaranteed to already exist once
-    # fetched, the same reason Rasova locks Table and not Reservation.
+    """Place one bid on one listing, safely under concurrent load.
+
+    Validates, in order: the listing exists and is live, the bidder isn't
+    the seller (no shill bids), the listing hasn't already closed, and the
+    amount clears the current highest bid (or starting price) by at least
+    min_increment. On success, creates the Bid row, updates the Listing's
+    denormalized current_high_bid_amount/current_high_bidder/bid_count
+    cache, and extends closing_time if this bid landed inside the
+    anti-snipe window.
+
+    Raises a BidRejected subclass (never a bare exception) for every way a
+    bid can be legitimately refused -- callers should catch BidRejected
+    and turn it into a clean, specific user-facing message.
+
+    Concurrency-critical: this function's very first statement locks the
+    Listing row (select_for_update()) before reading or writing anything
+    else, inside transaction.atomic(). That's not incidental, it's the
+    entire reason this function exists instead of a plain Bid.objects.create()
+    call -- see the module docstring above for why locking Listing (not Bid)
+    is what actually closes the race between two simultaneous bids. Callers
+    must verify Turnstile/rate limits BEFORE calling this, never after --
+    holding the lock across a network call would serialize every bidder on
+    a popular listing behind that call's latency.
+    """
+    if getattr(bidder, "standing", None) and bidder.standing.is_suspended:
+        raise BidderSuspended("Your account is suspended and cannot place bids.")
+
     try:
         listing = Listing.objects.select_for_update().get(id=listing_id)
     except Listing.DoesNotExist:

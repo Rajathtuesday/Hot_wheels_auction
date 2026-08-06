@@ -1,0 +1,8 @@
+{% comment %}
+Polled by htmx every few seconds -- the whole "hybrid" live-update
+mechanism, no WebSockets. Kept tiny on purpose.
+{% endcomment %}
+<div class="bid-amount">
+  {% if listing.current_high_bid_amount %}₹{{ listing.current_high_bid_amount }}{% else %}₹{{ listing.starting_price }} (starting){% endif %}
+</div>
+<div class="countdown">{{ listing.bid_count }} bid{{ listing.bid_count|pluralize }} · closes {{ listing.closing_time }}</div>

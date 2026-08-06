@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Live auctions{% endblock %}
+{% block content %}
+<h1>Live auctions</h1>
+{% if not listings %}
+  <p>No live listings right now.</p>
+{% endif %}
+{% for listing in listings %}
+  <div class="card">
+    <a class="title" href="{% url 'listings:detail' listing.pk %}">{{ listing.title }}</a>
+    <div class="meta">
+      Current bid: {% if listing.current_high_bid_amount %}₹{{ listing.current_high_bid_amount }}{% else %}₹{{ listing.starting_price }} (starting){% endif %}
+      · Closes {{ listing.closing_time }}
+      · {{ listing.bid_count }} bid{{ listing.bid_count|pluralize }}
+    </div>
+  </div>
+{% endfor %}
+{% endblock %}

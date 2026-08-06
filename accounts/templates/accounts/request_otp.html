@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Log in{% endblock %}
+{% block content %}
+<h1>Log in with your phone</h1>
+<form method="post">
+  {% csrf_token %}
+  {{ form.non_field_errors }}
+  <p>
+    <label for="{{ form.phone.id_for_label }}">Phone number</label>
+    {{ form.phone }}
+    {{ form.phone.errors }}
+  </p>
+  {{ form.website }}
+  <input type="hidden" name="turnstile_token" id="turnstile_token" value="">
+  <div class="cf-turnstile" data-sitekey="{{ TURNSTILE_SITE_KEY }}" data-callback="onTurnstile"></div>
+  <button type="submit">Send code</button>
+</form>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+<script>
+  function onTurnstile(token) { document.getElementById('turnstile_token').value = token; }
+</script>
+{% endblock %}
