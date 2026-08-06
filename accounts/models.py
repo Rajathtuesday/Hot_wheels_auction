@@ -1,0 +1,103 @@
+# accounts/models.py
+from django.conf import settings
+from django.contrib.auth.models import AbstractUser
+from django.db import models
+
+
+class User(AbstractUser):
+    """
+    Phone + OTP is the primary identity, not username/password -- matches
+    how this audience already expects to sign into marketplace apps, and
+    the verified number is reused later for winner/seller contact exchange.
+    `username` is inherited from AbstractUser but made optional/nullable
+    here rather than removed, since Django admin's tooling assumes it exists.
+    """
+    username = models.CharField(max_length=150, unique=True, blank=True, null=True)
+
+    phone = models.CharField(max_length=15, unique=True, help_text="E.164 format, e.g. +919876543210.")
+    phone_verified_at = models.DateTimeField(null=True, blank=True)
+
+    # Google OAuth is an optional secondary login, never replaces phone as
+    # the account's real identity.
+    google_sub = models.CharField(max_length=255, unique=True, null=True, blank=True)
+    google_email = models.EmailField(blank=True)
+
+    # Released to the counterparty only after a listing closes (see
+    # listings.Listing.contact_released_at) -- kept on User since it's
+    # identity data, not auction data.
+    whatsapp_number = models.CharField(max_length=15, blank=True)
+
+    USERNAME_FIELD = "phone"
+    REQUIRED_FIELDS = []
+
+    def __str__(self):
+        return self.phone
+
+
+class PhoneOTP(models.Model):
+    """
+    A one-time code sent to a phone number to verify it / log in. Never
+    stores the code in plaintext. SMS sending costs real money per message,
+    so the request endpoint for this is the single highest-value abuse
+    target in the app -- rate limit it hard (see services/otp_service.py).
+    """
+    PURPOSE_CHOICES = (
+        ("login", "Login / Registration"),
+        ("link", "Link Phone to Existing Account"),
+    )
+
+    phone = models.CharField(max_length=15, db_index=True)
+    code_hash = models.CharField(max_length=255, help_text="django.contrib.auth.hashers.make_password() output, never plaintext.")
+    purpose = models.CharField(max_length=10, choices=PURPOSE_CHOICES, default="login")
+
+    attempts = models.PositiveSmallIntegerField(default=0, help_text="Caps verify attempts against this code, blocks brute-forcing a short numeric OTP.")
+    expires_at = models.DateTimeField()
+    consumed_at = models.DateTimeField(null=True, blank=True, help_text="Set once used. A consumed code can never be replayed.")
+    requested_ip = models.GenericIPAddressField(null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["phone", "consumed_at"])]
+
+    def __str__(self):
+        return f"OTP for {self.phone} ({self.purpose})"
+
+
+class MemberStanding(models.Model):
+    """
+    Cached current trust state for a member. This is the state; moderation.Report
+    is the transactional log that produces it (moderation.services.report_service
+    mutates this model, the same cross-app shape as Silvora's billing app
+    calling users.UserQuota.set_tier() -- the log lives in one app, the
+    state it drives lives next to the User model in another).
+    """
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="standing")
+
+    warning_count = models.PositiveIntegerField(default=0)
+    is_suspended = models.BooleanField(default=False)
+    suspended_at = models.DateTimeField(null=True, blank=True)
+    suspended_reason = models.TextField(blank=True)
+    suspended_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    # Phase 2 -- visible in admin only, no automation around it yet. A member
+    # disputed multiple times is worth a human glance before their next
+    # listing, not a full automated fraud system.
+    dispute_count = models.PositiveIntegerField(default=0)
+
+    def apply_warning(self):
+        self.warning_count = models.F("warning_count") + 1
+        self.save(update_fields=["warning_count"])
+
+    def suspend(self, reason, by_user=None):
+        from django.utils import timezone
+        self.is_suspended = True
+        self.suspended_at = timezone.now()
+        self.suspended_reason = reason
+        self.suspended_by = by_user
+        self.save(update_fields=["is_suspended", "suspended_at", "suspended_reason", "suspended_by"])
+
+    def __str__(self):
+        return f"Standing for {self.user}"
