@@ -146,17 +146,31 @@ class MemberStanding(models.Model):
 
     def suspend(self, reason, by_user=None):
         """Suspend this member's account, recording why and who did it.
-        Called from moderation.services.report_service.resolve_report()
-        when an admin resolves a Report with action="suspend". This model
-        only records the suspended state -- it's up to the rest of the app
-        (not built yet) to actually check is_suspended and block a
-        suspended member from bidding/listing."""
+        Called either from moderation.services.report_service.resolve_report()
+        (when an admin resolves a Report with action="suspend") or
+        directly from accounts.admin.MemberStandingAdmin's "Suspend
+        selected members" action, for the case where an admin wants to
+        ban someone without going through the report-resolution flow
+        first. is_suspended is actually enforced, not just recorded --
+        see bidding.services.bid_service.place_bid's BidderSuspended
+        check and listings.services.listing_service.submit_listing's
+        identical one."""
         from django.utils import timezone
         self.is_suspended = True
         self.suspended_at = timezone.now()
         self.suspended_reason = reason
         self.suspended_by = by_user
         self.save(update_fields=["is_suspended", "suspended_at", "suspended_reason", "suspended_by"])
+
+    def unsuspend(self):
+        """Lift a suspension -- e.g. it was applied by mistake, or a
+        dispute resolved in the member's favor. Deliberately does NOT
+        clear suspended_reason/suspended_at/suspended_by -- that history
+        stays on the record even after the suspension itself is lifted,
+        the same way revoked_at stays set on a listing after it's been
+        cancelled rather than being erased."""
+        self.is_suspended = False
+        self.save(update_fields=["is_suspended"])
 
     def __str__(self):
         return f"Standing for {self.user}"

@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% load listing_extras %}
+{% block title %}Auction results{% endblock %}
+{% block content %}
+<h1>Closed auctions</h1>
+<p class="section-hint">Every closed listing, who won and for how much, and the full bid history behind it.</p>
+
+<form method="get" class="form-grid">
+  <p class="full">
+    <label for="q">Search</label>
+    <input type="text" id="q" name="q" value="{{ query }}" placeholder="Title, seller/winner name or phone, or Ref #">
+  </p>
+  <p>
+    <label for="status">Outcome</label>
+    <select id="status" name="status">
+      <option value="" {% if not status_filter %}selected{% endif %}>All</option>
+      <option value="closed_sold" {% if status_filter == "closed_sold" %}selected{% endif %}>Sold</option>
+      <option value="closed_unsold" {% if status_filter == "closed_unsold" %}selected{% endif %}>Unsold</option>
+    </select>
+  </p>
+  <p style="align-self: end;">
+    <button type="submit">Filter</button>
+    {% if query or status_filter %}<a href="{% url 'listings:closed_results' %}" class="section-hint">Clear</a>{% endif %}
+  </p>
+</form>
+
+{% if not listings %}
+  <p>{% if query or status_filter %}No closed auctions match that search.{% else %}Nothing has closed yet.{% endif %}</p>
+{% endif %}
+
+{% for listing in listings %}
+  <div class="card">
+    <a class="title" href="{% url 'listings:detail' listing.public_id %}">{{ listing.title }}</a>
+    <span class="status-badge status-{{ listing.status }}">{{ listing.get_status_display }}</span>
+    <div class="meta">
+      Ref #{{ listing.id }}
+      &middot; Seller: {{ listing.seller.display_name }} ({{ listing.seller.phone }})
+      &middot; Closed {{ listing.closing_time|time_with_ms }}
+      {% if listing.status == "closed_sold" %}
+        &middot; Won by {{ listing.winner.display_name }} ({{ listing.winner.phone }}) for &#8377;{{ listing.winning_bid_amount }}
+      {% endif %}
+    </div>
+
+    {% with bids=listing.bids.all %}
+      {% if bids %}
+        <div class="table-scroll">
+        <table class="bids">
+          <thead><tr><th>Amount</th><th>Bidder</th><th>Phone</th><th>Placed at</th></tr></thead>
+          {% for bid in bids %}
+            <tr{% if forloop.first and listing.status == "closed_sold" %} class="winning-bid"{% endif %}>
+              <td>&#8377;{{ bid.amount }}{% if forloop.first and listing.status == "closed_sold" %} <span class="status-badge status-closed_sold">Winner</span>{% endif %}</td>
+              <td>{{ bid.bidder.display_name }}</td>
+              <td>{{ bid.bidder.phone }}</td>
+              <td>{{ bid.created_at|time_with_ms }}</td>
+            </tr>
+          {% endfor %}
+        </table>
+        </div>
+      {% else %}
+        <p class="section-hint">No bids were placed.</p>
+      {% endif %}
+    {% endwith %}
+  </div>
+{% endfor %}
+{% endblock %}

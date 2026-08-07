@@ -6,12 +6,22 @@
   <p>No live listings right now.</p>
 {% endif %}
 {% for listing in listings %}
-  <div class="card">
-    <a class="title" href="{% url 'listings:detail' listing.public_id %}">{{ listing.title }}</a>
-    <div class="meta">
-      Current bid: {% if listing.current_high_bid_amount %}₹{{ listing.current_high_bid_amount }}{% else %}₹{{ listing.starting_price }} (starting){% endif %}
-      · Closes {{ listing.closing_time }}
-      · {{ listing.bid_count }} bid{{ listing.bid_count|pluralize }}
+  <div class="card has-thumb">
+    {% with photo=listing.photos.all.0 %}
+      {% if photo %}
+        <img class="card-thumb" src="{{ photo.image.url }}" alt="{{ listing.title }}" loading="lazy">
+      {% else %}
+        <div class="card-thumb card-thumb-placeholder"></div>
+      {% endif %}
+    {% endwith %}
+    <div class="card-body">
+      <a class="title" href="{% url 'listings:detail' listing.public_id %}">{{ listing.title }}</a>
+      <span class="status-badge status-{{ listing.status }}">{{ listing.get_status_display }}</span>
+      <div class="meta">
+        Current bid: {% if listing.current_high_bid_amount %}₹{{ listing.current_high_bid_amount }}{% else %}₹{{ listing.starting_price }} (starting){% endif %}
+        · Closes {{ listing.closing_time }}
+        · {{ listing.bid_count }} bid{{ listing.bid_count|pluralize }}
+      </div>
     </div>
   </div>
 {% endfor %}

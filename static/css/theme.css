@@ -44,6 +44,25 @@ h2 { font-size: 1.1rem; margin: var(--sp-5) 0 var(--sp-2); }
 .card a.title { font-weight: 600; color: var(--text); text-decoration: none; }
 .card .meta { color: var(--muted); font-size: .85rem; margin-top: var(--sp-1); }
 
+.card.has-thumb { display: flex; gap: var(--sp-3); align-items: flex-start; }
+.card.has-thumb .card-body { flex: 1; min-width: 0; }
+/* clamp(min, preferred, max) -- scales fluidly with the card/viewport
+   instead of jumping at a fixed breakpoint, but never shrinks below 40px
+   (too small to read as a photo) or grows past 72px (would start
+   dominating the card instead of sitting beside the text). aspect-ratio
+   keeps it square off a single dynamic width, no separate height rule to
+   fall out of sync with it. */
+.card-thumb { width: clamp(40px, 16vw, 72px); aspect-ratio: 1 / 1; flex-shrink: 0; object-fit: cover; border-radius: var(--radius); background: var(--border); }
+.card-thumb-placeholder { display: flex; }
+
+.status-badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
+.status-badge.status-live { background: var(--success-bg); color: var(--success); }
+.status-badge.status-closed_sold { background: var(--success-bg); color: var(--success); }
+.status-badge.status-pending_approval { background: var(--surface-2); color: var(--muted); }
+.status-badge.status-closed_unsold { background: var(--surface-2); color: var(--muted); }
+.status-badge.status-cancelled { background: var(--danger-bg); color: var(--danger); }
+.status-badge.status-draft { background: var(--surface-2); color: var(--muted); }
+
 form p { margin: 0 0 var(--sp-3); }
 label { display: block; font-size: .85rem; color: var(--muted); margin-bottom: 3px; }
 label .req { color: var(--danger); }
@@ -72,12 +91,23 @@ ul.messages li.msg-error { background: var(--danger-bg); }
 .countdown.closing-soon { color: var(--danger); font-weight: 600; }
 .viewer-count { color: var(--primary); font-weight: 600; }
 
-table.bids { width: 100%; border-collapse: collapse; font-size: .9rem; }
-table.bids td, table.bids th { padding: var(--sp-2) 4px; border-bottom: 1px solid var(--border); text-align: left; }
+/* Wrap every table.bids in <div class="table-scroll"> -- with 4 columns
+   (amount, bidder, phone, a full "Aug 07, 10:05:23.456 AM" timestamp on
+   the results page) this genuinely overflows a phone-width screen. This
+   wrapper is what scrolls, not the page body -- the whole point is a
+   wide table never forces sideways scrolling on the rest of the page. */
+.table-scroll { overflow-x: auto; }
+table.bids { width: 100%; min-width: 480px; border-collapse: collapse; font-size: .9rem; }
+table.bids td, table.bids th { padding: var(--sp-2) 4px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
 table.bids td:first-child { font-variant-numeric: tabular-nums; font-weight: 600; }
+table.bids tr.winning-bid { background: var(--success-bg); }
 
 /* Photo gallery + upload previews (submit-listing and listing-detail pages) */
-.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: var(--sp-2); margin: var(--sp-3) 0; }
+/* minmax(96px, 110px), not (96px, 1fr) -- 1fr let each thumbnail grow to
+   fill its whole grid track, which on a narrower window (or with only
+   one or two photos) stretched them up to near-full-width instead of
+   staying small and consistent like every other thumbnail on the site. */
+.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 110px)); gap: var(--sp-2); margin: var(--sp-3) 0; }
 .photo-grid .thumb { position: relative; aspect-ratio: 1 / 1; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--border); background: var(--surface); cursor: pointer; }
 .photo-grid .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .photo-grid .thumb .remove { position: absolute; top: 4px; right: 4px; background: rgba(0,0,0,.6); color: #fff; border: none; border-radius: 50%; width: 22px; height: 22px; line-height: 1; cursor: pointer; font-size: .8rem; }

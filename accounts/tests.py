@@ -176,3 +176,56 @@ class DisplayNameTests(TestCase):
         back to showing the phone number instead."""
         user = User.objects.create(phone="+919000000032")
         self.assertEqual(user.display_name, "Member")
+
+
+class MemberStandingSuspensionTests(TestCase):
+    """suspend()/unsuspend() directly, plus the admin bulk actions that
+    let a staff member ban/unban a member without going through
+    moderation.Report first (see accounts.admin.MemberStandingAdmin)."""
+
+    def setUp(self):
+        self.member = User.objects.create(phone="+919000000035")
+        self.standing = MemberStanding.objects.create(user=self.member)
+        self.admin = User.objects.create(phone="+919000000036", is_staff=True, is_superuser=True)
+
+    def test_unsuspend_lifts_the_ban(self):
+        self.standing.suspend(reason="test")
+        self.assertTrue(self.standing.is_suspended)
+
+        self.standing.unsuspend()
+
+        self.assertFalse(self.standing.is_suspended)
+
+    def test_unsuspend_keeps_the_suspension_history(self):
+        """The reason/who/when a suspension happened stays on the record
+        even after it's lifted -- unsuspend() only flips is_suspended."""
+        self.standing.suspend(reason="Fraudulent listing.", by_user=self.admin)
+
+        self.standing.unsuspend()
+
+        self.standing.refresh_from_db()
+        self.assertEqual(self.standing.suspended_reason, "Fraudulent listing.")
+        self.assertEqual(self.standing.suspended_by_id, self.admin.id)
+
+    def test_admin_suspend_selected_action_bans_the_member(self):
+        self.client.force_login(self.admin)
+        self.client.post(
+            "/admin/accounts/memberstanding/",
+            {"action": "suspend_selected", "_selected_action": [self.standing.pk]},
+        )
+
+        self.standing.refresh_from_db()
+        self.assertTrue(self.standing.is_suspended)
+        self.assertEqual(self.standing.suspended_by_id, self.admin.id)
+
+    def test_admin_unsuspend_selected_action_lifts_the_ban(self):
+        self.standing.suspend(reason="test")
+
+        self.client.force_login(self.admin)
+        self.client.post(
+            "/admin/accounts/memberstanding/",
+            {"action": "unsuspend_selected", "_selected_action": [self.standing.pk]},
+        )
+
+        self.standing.refresh_from_db()
+        self.assertFalse(self.standing.is_suspended)

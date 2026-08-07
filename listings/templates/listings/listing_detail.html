@@ -2,7 +2,7 @@
 {% load static %}
 {% block title %}{{ listing.title }}{% endblock %}
 {% block content %}
-<h1>{{ listing.title }}</h1>
+<h1>{{ listing.title }} <span class="status-badge status-{{ listing.status }}">{{ listing.get_status_display }}</span></h1>
 
 {% if listing.photos.all %}
 <div class="photo-grid" id="photo-gallery">
@@ -26,6 +26,21 @@
     &middot; <a href="{% url 'moderation:submit_report' listing.seller_id %}">Report seller</a>
   {% endif %}
 </p>
+
+{% if user.is_staff and listing.status == "live" %}
+  <details class="card">
+    <summary style="cursor:pointer; color: var(--danger);">Revoke this listing (staff only)</summary>
+    <p class="section-hint">Takes it down immediately, including if it was auto-approved and never manually reviewed. Existing bids are kept as a historical record, not deleted.</p>
+    <form method="post" action="{% url 'listings:revoke_listing' listing.public_id %}" onsubmit="return confirm('Revoke and take down this listing? This can\'t be undone.');">
+      {% csrf_token %}
+      <p>
+        <label for="revoke-reason">Reason (shown to the seller)</label>
+        <textarea id="revoke-reason" name="reason" rows="2" required></textarea>
+      </p>
+      <button type="submit" class="secondary">Confirm revoke</button>
+    </form>
+  </details>
+{% endif %}
 
 <div id="current-bid" hx-get="{% url 'listings:current_bid_partial' listing.public_id %}" hx-trigger="every 7s" hx-swap="innerHTML">
   {% include "listings/_current_bid.html" %}

@@ -6,7 +6,9 @@ from decimal import Decimal
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
@@ -14,14 +16,18 @@ from PIL import Image
 from accounts.models import MemberStanding, User
 from bidding.models import Bid
 from .forms import ListingForm
-from .models import WITHDRAWAL_WINDOW, Listing
+from .models import WITHDRAWAL_WINDOW, Listing, ListingPhoto
 from .services.listing_service import (
     AUTO_APPROVE_MIN_CLEAN_LISTINGS,
+    ListingRevocationError,
     ListingSubmissionError,
     ListingWithdrawalError,
     _seller_is_trusted,
     approve_listing,
+    close_all_due_listings,
+    close_listing_if_due,
     reject_listing,
+    revoke_listing,
     submit_listing,
     withdraw_listing,
 )
@@ -186,6 +192,29 @@ class ListingViewsTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertContains(res, "Test Redline")
 
+    def test_homepage_shows_a_placeholder_thumb_when_a_listing_has_no_photo(self):
+        """self.listing has no ListingPhoto attached -- must render the
+        placeholder box, not a broken <img> tag with an empty src."""
+        res = self.client.get(reverse("listings:list"))
+        self.assertContains(res, "card-thumb-placeholder")
+
+    def test_homepage_shows_the_first_photo_as_a_thumbnail(self):
+        ListingPhoto.objects.create(listing=self.listing, image=_fake_photo(), sort_order=0)
+        res = self.client.get(reverse("listings:list"))
+        self.assertContains(res, "card-thumb\"")
+        self.assertNotContains(res, "card-thumb-placeholder")
+
+    def test_homepage_shows_a_status_badge(self):
+        res = self.client.get(reverse("listings:list"))
+        self.assertContains(res, "status-badge")
+        self.assertContains(res, "Live")
+
+    def test_my_listings_shows_a_thumbnail_too(self):
+        ListingPhoto.objects.create(listing=self.listing, image=_fake_photo(), sort_order=0)
+        self.client.force_login(self.seller)
+        res = self.client.get(reverse("listings:my_listings"))
+        self.assertContains(res, "card-thumb\"")
+
     def test_listing_detail_renders(self):
         """A single listing's detail page loads and shows its title."""
         res = self.client.get(reverse("listings:detail", args=[self.listing.public_id]))
@@ -307,17 +336,25 @@ class CloseExpiredListingsTests(TestCase):
 
     def test_closes_a_due_listing_with_a_winner(self):
         """A live listing whose time is up, with a real bid on it, closes
-        as sold, records the winner and amount, and releases contact info."""
+        as sold, records the winner and amount, and starts a Payment --
+        contact is NOT released at close anymore (Phase 2 change: contact
+        only unlocks once payment is actually confirmed held in escrow,
+        see payments.services.payment_service.confirm_payment)."""
+        from unittest.mock import patch
         listing = self._listing(closing_time=timezone.now() - timedelta(minutes=1))
         Bid.objects.create(listing=listing, bidder=self.bidder, amount=Decimal("550"))
 
-        call_command("close_expired_listings")
+        with patch("payments.services.payment_service.create_payment_link", return_value={"id": "plink_test", "short_url": "https://rzp.io/test"}):
+            call_command("close_expired_listings")
 
         listing.refresh_from_db()
         self.assertEqual(listing.status, "closed_sold")
         self.assertEqual(listing.winner_id, self.bidder.id)
         self.assertEqual(listing.winning_bid_amount, Decimal("550"))
-        self.assertIsNotNone(listing.contact_released_at)
+        self.assertIsNone(listing.contact_released_at)
+
+        from payments.models import Payment
+        self.assertTrue(Payment.objects.filter(listing=listing, status="payment_pending").exists())
 
     def test_closes_a_due_listing_with_no_bids_as_unsold(self):
         """No bids at all by closing time -> closed_unsold, no winner,
@@ -518,6 +555,27 @@ class PendingListingsViewTests(TestCase):
         self.listing.refresh_from_db()
         self.assertEqual(self.listing.status, "pending_approval")
 
+    def test_approving_via_get_is_rejected_not_silently_executed(self):
+        """Without @require_POST, a bare <img src="/listings/review/N/approve/">
+        embedded anywhere would approve a listing the instant a logged-in
+        staff member's browser loaded it -- Django's CSRF middleware never
+        inspects GET requests at all, so a CSRF token wouldn't have helped.
+        This is the regression test for that hole."""
+        self.client.force_login(self.admin)
+        res = self.client.get(reverse("listings:approve_listing", args=[self.listing.pk]))
+
+        self.assertEqual(res.status_code, 405)
+        self.listing.refresh_from_db()
+        self.assertEqual(self.listing.status, "pending_approval")
+
+    def test_rejecting_via_get_is_rejected_not_silently_executed(self):
+        self.client.force_login(self.admin)
+        res = self.client.get(reverse("listings:reject_listing", args=[self.listing.pk]))
+
+        self.assertEqual(res.status_code, 405)
+        self.listing.refresh_from_db()
+        self.assertEqual(self.listing.status, "pending_approval")
+
 
 class PhotoServiceTests(TestCase):
     """listings.services.photo_service.process_uploaded_photo -- every
@@ -689,6 +747,17 @@ class WithdrawListingViewTests(TestCase):
         self.listing.refresh_from_db()
         self.assertEqual(self.listing.status, "cancelled")
 
+    def test_withdrawing_via_get_is_rejected_not_silently_executed(self):
+        """Same CSRF-via-GET hole as approve/reject -- a plain <img> tag
+        pointed at this URL would otherwise withdraw the listing the
+        instant the seller's own browser loaded it, no click needed."""
+        self.client.force_login(self.seller)
+        res = self.client.get(reverse("listings:withdraw_listing", args=[self.listing.public_id]))
+
+        self.assertEqual(res.status_code, 405)
+        self.listing.refresh_from_db()
+        self.assertEqual(self.listing.status, "live")
+
     def test_another_member_cannot_withdraw_someone_elses_listing(self):
         self.client.force_login(self.other_member)
         res = self.client.post(reverse("listings:withdraw_listing", args=[self.listing.public_id]))
@@ -701,6 +770,107 @@ class WithdrawListingViewTests(TestCase):
         res = self.client.post(reverse("listings:withdraw_listing", args=[self.listing.public_id]))
         self.assertEqual(res.status_code, 302)
         self.assertIn(reverse("accounts:request_otp"), res.url)
+
+
+class RevokeListingServiceTests(TestCase):
+    """revoke_listing() -- the admin safety valve for a listing that's
+    already live, including one that auto-approved and was never
+    manually reviewed at all."""
+
+    def setUp(self):
+        self.seller = _complete_profile(User.objects.create(phone="+919000000110"))
+        MemberStanding.objects.create(user=self.seller)
+        self.bidder = _complete_profile(User.objects.create(phone="+919000000111"))
+        MemberStanding.objects.create(user=self.bidder)
+        self.admin = User.objects.create(phone="+919000000112", is_staff=True)
+        self.listing = Listing.objects.create(
+            seller=self.seller, title="Suspicious Listing", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=timezone.now() + timedelta(days=1), status="live",
+        )
+
+    def test_revoking_cancels_it_and_records_who_and_why(self):
+        revoke_listing(listing=self.listing, admin_user=self.admin, reason="Suspected counterfeit.")
+
+        self.listing.refresh_from_db()
+        self.assertEqual(self.listing.status, "cancelled")
+        self.assertEqual(self.listing.rejection_reason, "Suspected counterfeit.")
+        self.assertEqual(self.listing.approved_by_id, self.admin.id)
+        self.assertIsNotNone(self.listing.revoked_at)
+
+    def test_cannot_revoke_a_pending_listing(self):
+        """reject_listing is the tool for that -- this one exists
+        specifically for listings that already went live."""
+        self.listing.status = "pending_approval"
+        self.listing.save(update_fields=["status"])
+
+        with self.assertRaises(ListingRevocationError):
+            revoke_listing(listing=self.listing, admin_user=self.admin)
+
+    def test_cannot_revoke_an_already_closed_listing(self):
+        self.listing.status = "closed_unsold"
+        self.listing.save(update_fields=["status"])
+
+        with self.assertRaises(ListingRevocationError):
+            revoke_listing(listing=self.listing, admin_user=self.admin)
+
+    def test_existing_bids_are_preserved_not_deleted(self):
+        Bid.objects.create(listing=self.listing, bidder=self.bidder, amount=Decimal("150"))
+
+        revoke_listing(listing=self.listing, admin_user=self.admin, reason="Test")
+
+        self.assertEqual(Bid.objects.filter(listing=self.listing).count(), 1)
+
+
+class RevokeListingViewTests(TestCase):
+    """The staff-only "Revoke" button on the listing detail page."""
+
+    def setUp(self):
+        self.seller = _complete_profile(User.objects.create(phone="+919000000113"))
+        MemberStanding.objects.create(user=self.seller)
+        self.member = _complete_profile(User.objects.create(phone="+919000000114"))
+        MemberStanding.objects.create(user=self.member)
+        self.admin = User.objects.create(phone="+919000000115", is_staff=True)
+        self.listing = Listing.objects.create(
+            seller=self.seller, title="Suspicious Listing", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=timezone.now() + timedelta(days=1), status="live",
+        )
+
+    def test_staff_can_revoke_a_live_listing(self):
+        self.client.force_login(self.admin)
+        res = self.client.post(reverse("listings:revoke_listing", args=[self.listing.public_id]), {"reason": "Test reason"})
+
+        self.assertRedirects(res, reverse("listings:detail", args=[self.listing.public_id]))
+        self.listing.refresh_from_db()
+        self.assertEqual(self.listing.status, "cancelled")
+        self.assertIsNotNone(self.listing.revoked_at)
+
+    def test_non_staff_cannot_revoke(self):
+        self.client.force_login(self.member)
+        res = self.client.post(reverse("listings:revoke_listing", args=[self.listing.public_id]))
+
+        self.assertIn("/admin/login/", res.url)
+        self.listing.refresh_from_db()
+        self.assertEqual(self.listing.status, "live")
+
+    def test_revoking_via_get_is_rejected_not_silently_executed(self):
+        self.client.force_login(self.admin)
+        res = self.client.get(reverse("listings:revoke_listing", args=[self.listing.public_id]))
+
+        self.assertEqual(res.status_code, 405)
+        self.listing.refresh_from_db()
+        self.assertEqual(self.listing.status, "live")
+
+    def test_my_listings_shows_the_revoke_reason_and_distinguishes_it_from_withdrawal(self):
+        revoke_listing(listing=self.listing, admin_user=self.admin, reason="Suspected counterfeit.")
+
+        self.client.force_login(self.seller)
+        res = self.client.get(reverse("listings:my_listings"))
+
+        self.assertContains(res, "Revoked by an admin")
+        self.assertContains(res, "Suspected counterfeit.")
+        self.assertNotContains(res, "You withdrew this listing")
 
 
 class PresenceServiceTests(TestCase):
@@ -772,3 +942,516 @@ class ViewerCountDisplayTests(TestCase):
         res = second_viewer.get(reverse("listings:detail", args=[self.listing.public_id]), REMOTE_ADDR="10.0.0.2")
 
         self.assertContains(res, "2 people viewing now")
+
+
+class CloseListingIfDueServiceTests(TestCase):
+    """close_listing_if_due() -- CloseExpiredListingsTests already
+    exercises this indirectly (it now backs the bulk management command),
+    these check its own direct return-value contract."""
+
+    def setUp(self):
+        self.seller = _complete_profile(User.objects.create(phone="+919000000060"))
+        MemberStanding.objects.create(user=self.seller)
+        self.bidder = _complete_profile(User.objects.create(phone="+919000000061"))
+        MemberStanding.objects.create(user=self.bidder)
+
+    def _listing(self, closing_time, status="live"):
+        return Listing.objects.create(
+            seller=self.seller, title="test car", description="test",
+            condition="moc", starting_price=Decimal("500"), min_increment=Decimal("50"),
+            closing_time=closing_time, status=status,
+        )
+
+    def test_returns_closed_sold_and_sets_the_winner(self):
+        from unittest.mock import patch
+        listing = self._listing(timezone.now() - timedelta(minutes=1))
+        Bid.objects.create(listing=listing, bidder=self.bidder, amount=Decimal("550"))
+
+        with patch("payments.services.payment_service.create_payment_link", return_value={"id": "plink_test"}):
+            outcome = close_listing_if_due(listing_id=listing.id)
+
+        self.assertEqual(outcome, "closed_sold")
+        listing.refresh_from_db()
+        self.assertEqual(listing.status, "closed_sold")
+        self.assertEqual(listing.winner_id, self.bidder.id)
+
+    def test_returns_closed_unsold_with_no_bids(self):
+        listing = self._listing(timezone.now() - timedelta(minutes=1))
+
+        outcome = close_listing_if_due(listing_id=listing.id)
+
+        self.assertEqual(outcome, "closed_unsold")
+        listing.refresh_from_db()
+        self.assertEqual(listing.status, "closed_unsold")
+
+    def test_returns_none_for_a_listing_not_yet_due(self):
+        listing = self._listing(timezone.now() + timedelta(hours=1))
+
+        self.assertIsNone(close_listing_if_due(listing_id=listing.id))
+        listing.refresh_from_db()
+        self.assertEqual(listing.status, "live")
+
+    def test_returns_none_for_an_already_closed_listing(self):
+        listing = self._listing(timezone.now() - timedelta(minutes=1), status="closed_sold")
+        self.assertIsNone(close_listing_if_due(listing_id=listing.id))
+
+
+class SelfHealingClosedListingTests(TestCase):
+    """The actual bug this was written to fix: a listing whose
+    closing_time has passed must never keep showing as "Live" just
+    because the close_expired_listings cron hasn't run yet -- every page
+    that shows a listing has to self-heal it on read instead."""
+
+    def setUp(self):
+        self.seller = _complete_profile(User.objects.create(phone="+919000000070"))
+        MemberStanding.objects.create(user=self.seller)
+        self.listing = Listing.objects.create(
+            seller=self.seller, title="Overdue Listing", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=timezone.now() - timedelta(minutes=5), status="live",
+        )
+
+    def test_homepage_does_not_list_an_overdue_listing_as_live(self):
+        res = self.client.get(reverse("listings:list"))
+
+        self.assertNotContains(res, "Overdue Listing")
+        self.listing.refresh_from_db()
+        self.assertEqual(self.listing.status, "closed_unsold")
+
+    def test_detail_page_self_heals_and_shows_the_closed_status(self):
+        res = self.client.get(reverse("listings:detail", args=[self.listing.public_id]))
+
+        self.assertContains(res, "status-closed_unsold")
+        self.listing.refresh_from_db()
+        self.assertEqual(self.listing.status, "closed_unsold")
+
+    def test_current_bid_partial_self_heals_the_listing_too(self):
+        self.client.get(reverse("listings:current_bid_partial", args=[self.listing.public_id]))
+        self.listing.refresh_from_db()
+        self.assertEqual(self.listing.status, "closed_unsold")
+
+    def test_bid_history_partial_self_heals_the_listing_too(self):
+        self.client.get(reverse("listings:bid_history_partial", args=[self.listing.public_id]))
+        self.listing.refresh_from_db()
+        self.assertEqual(self.listing.status, "closed_unsold")
+
+
+class CloseAllDueListingsLimitTests(TestCase):
+    """close_all_due_listings(limit=...) -- caps how many listings the
+    LAZY (per-request, from listing_list_view) call closes in one go, so a
+    large backlog (e.g. the cron having been down for a while) can't make
+    one visitor's homepage load close everything serially. The management
+    command still calls this with no limit -- it's a scheduled job, not
+    a request, it's supposed to fully catch up."""
+
+    def setUp(self):
+        self.seller = _complete_profile(User.objects.create(phone="+919000000075"))
+        MemberStanding.objects.create(user=self.seller)
+        for i in range(5):
+            Listing.objects.create(
+                seller=self.seller, title=f"Overdue {i}", description="d", condition="moc",
+                starting_price=Decimal("100"), min_increment=Decimal("10"),
+                closing_time=timezone.now() - timedelta(minutes=5), status="live",
+            )
+
+    def test_limit_caps_how_many_get_closed_in_one_call(self):
+        closed_sold, closed_unsold = close_all_due_listings(limit=2)
+
+        self.assertEqual(closed_sold + closed_unsold, 2)
+        self.assertEqual(Listing.objects.filter(status="live").count(), 3)
+
+    def test_no_limit_closes_the_whole_backlog(self):
+        closed_sold, closed_unsold = close_all_due_listings()
+
+        self.assertEqual(closed_sold + closed_unsold, 5)
+        self.assertEqual(Listing.objects.filter(status="live").count(), 0)
+
+
+class TimeWithMsFilterTests(TestCase):
+    """listings.templatetags.listing_extras.time_with_ms -- millisecond
+    precision for the bid history table, where second (or even minute)
+    resolution can leave "who bid first" genuinely ambiguous."""
+
+    def test_formats_with_exactly_three_millisecond_digits(self):
+        from datetime import datetime
+
+        from .templatetags.listing_extras import time_with_ms
+        moment = timezone.make_aware(datetime(2026, 8, 7, 10, 5, 23, 456000))
+
+        formatted = time_with_ms(moment)
+
+        self.assertIn("23.456", formatted)
+
+    def test_pads_microseconds_under_100_to_three_digits(self):
+        """.005 not .5 -- a naive microsecond//1000 without zero-padding
+        would render 5 milliseconds as ".5", silently losing precision
+        in how it reads even though the underlying value is correct."""
+        from datetime import datetime
+
+        from .templatetags.listing_extras import time_with_ms
+        moment = timezone.make_aware(datetime(2026, 8, 7, 10, 5, 23, 5000))
+
+        formatted = time_with_ms(moment)
+
+        self.assertIn("23.005", formatted)
+
+    def test_none_returns_an_empty_string_not_an_error(self):
+        from .templatetags.listing_extras import time_with_ms
+        self.assertEqual(time_with_ms(None), "")
+
+
+class PriceValidatorTests(TestCase):
+    """Listing.starting_price/min_increment now require a positive value
+    -- see close_listing_if_due's comment on why a zero/negative
+    min_increment would break the "ties can't happen" invariant the
+    winner-determination logic relies on."""
+
+    def _form_data(self, **overrides):
+        data = {
+            "title": "Test", "description": "desc", "condition": "moc",
+            "starting_price": "500", "min_increment": "50",
+            "closing_time": timezone.localtime(timezone.now() + timedelta(hours=4)).strftime("%Y-%m-%dT%H:%M"),
+        }
+        data.update(overrides)
+        return data
+
+    def test_zero_min_increment_is_rejected(self):
+        form = ListingForm(data=self._form_data(min_increment="0"))
+        self.assertFalse(form.is_valid())
+        self.assertIn("min_increment", form.errors)
+
+    def test_negative_starting_price_is_rejected(self):
+        form = ListingForm(data=self._form_data(starting_price="-10"))
+        self.assertFalse(form.is_valid())
+        self.assertIn("starting_price", form.errors)
+
+    def test_a_normal_positive_price_is_accepted(self):
+        form = ListingForm(data=self._form_data())
+        self.assertTrue(form.is_valid(), form.errors)
+
+
+class WinnerTiebreakTests(TestCase):
+    """close_listing_if_due()'s winner query orders by (-amount, created_at)
+    -- earliest bid wins a tie. Ties can't happen through the normal
+    place_bid() path (see the comment in listing_service.py), so this
+    constructs one directly via the ORM to prove the tiebreak comparator
+    itself is correct, independent of whether a tie can occur in practice."""
+
+    def test_the_earlier_of_two_tied_bids_wins(self):
+        seller = _complete_profile(User.objects.create(phone="+919000000080"))
+        MemberStanding.objects.create(user=seller)
+        earlier_bidder = _complete_profile(User.objects.create(phone="+919000000081"))
+        MemberStanding.objects.create(user=earlier_bidder)
+        later_bidder = _complete_profile(User.objects.create(phone="+919000000082"))
+        MemberStanding.objects.create(user=later_bidder)
+
+        listing = Listing.objects.create(
+            seller=seller, title="Tied Bids", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=timezone.now() - timedelta(minutes=1), status="live",
+        )
+        later_bid = Bid.objects.create(listing=listing, bidder=later_bidder, amount=Decimal("200"))
+        earlier_bid = Bid.objects.create(listing=listing, bidder=earlier_bidder, amount=Decimal("200"))
+        # Both created "now" via auto_now_add -- force an explicit order so
+        # the test doesn't depend on how fast these two lines executed.
+        Bid.objects.filter(pk=earlier_bid.pk).update(created_at=timezone.now() - timedelta(seconds=5))
+        Bid.objects.filter(pk=later_bid.pk).update(created_at=timezone.now())
+
+        from unittest.mock import patch
+        with patch("payments.services.payment_service.create_payment_link", return_value={"id": "plink_test"}):
+            close_listing_if_due(listing_id=listing.id)
+
+        listing.refresh_from_db()
+        self.assertEqual(listing.winner_id, earlier_bidder.id)
+
+
+class ClosedListingsViewTests(TestCase):
+    """The staff-only auction results page -- closed listings, winners,
+    and the full bid history behind each one."""
+
+    def setUp(self):
+        self.seller = _complete_profile(User.objects.create(phone="+919000000090"))
+        MemberStanding.objects.create(user=self.seller)
+        self.winner = _complete_profile(User.objects.create(phone="+919000000091"))
+        MemberStanding.objects.create(user=self.winner)
+        self.member = _complete_profile(User.objects.create(phone="+919000000092"))
+        MemberStanding.objects.create(user=self.member)
+        self.admin = User.objects.create(phone="+919000000093", is_staff=True)
+
+        self.sold_listing = Listing.objects.create(
+            seller=self.seller, title="Sold Redline", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=timezone.now() - timedelta(days=1), status="closed_sold",
+            winner=self.winner, winning_bid_amount=Decimal("150"),
+            contact_released_at=timezone.now() - timedelta(days=1),
+        )
+        Bid.objects.create(listing=self.sold_listing, bidder=self.winner, amount=Decimal("150"))
+
+    def test_non_staff_cannot_reach_the_results_page(self):
+        self.client.force_login(self.member)
+        res = self.client.get(reverse("listings:closed_results"))
+        self.assertNotEqual(res.status_code, 200)
+
+    def test_staff_sees_the_winner_and_amount(self):
+        self.client.force_login(self.admin)
+        res = self.client.get(reverse("listings:closed_results"))
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, "Sold Redline")
+        self.assertContains(res, self.winner.display_name)
+        self.assertContains(res, "150")
+
+    def test_staff_sees_the_full_bid_history_with_phone_numbers(self):
+        """Unlike every member-facing page, this staff-only page is the
+        deliberate exception that shows real phone numbers -- an admin
+        resolving a dispute needs real contact info."""
+        self.client.force_login(self.admin)
+        res = self.client.get(reverse("listings:closed_results"))
+        self.assertContains(res, self.winner.phone)
+
+    def test_a_live_listing_does_not_appear_on_the_results_page(self):
+        Listing.objects.create(
+            seller=self.seller, title="Still Live", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=timezone.now() + timedelta(hours=1), status="live",
+        )
+        self.client.force_login(self.admin)
+        res = self.client.get(reverse("listings:closed_results"))
+        self.assertNotContains(res, "Still Live")
+
+
+class ClosedListingsSearchTests(TestCase):
+    """?q= search and ?status= filter on the staff results page --
+    listings_view.closed_listings_view's docstring for exactly what's
+    searched and why the query count can't grow with result size."""
+
+    def setUp(self):
+        self.admin = User.objects.create(phone="+919000000094", is_staff=True)
+        self.seller = _complete_profile(User.objects.create(phone="+919000000095"))
+        MemberStanding.objects.create(user=self.seller)
+        self.winner = _complete_profile(User.objects.create(phone="+919000000096"))
+        MemberStanding.objects.create(user=self.winner)
+        # _complete_profile() gives every user the identical "Test User"
+        # name -- a distinct first name here is what makes
+        # test_search_by_winner_name actually distinguish "search by
+        # winner" from "search by seller" instead of matching both.
+        self.winner.first_name = "Priya"
+        self.winner.save(update_fields=["first_name"])
+
+        self.sold = Listing.objects.create(
+            seller=self.seller, title="Twin Mill Custom", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=timezone.now() - timedelta(days=1), status="closed_sold",
+            winner=self.winner, winning_bid_amount=Decimal("150"),
+            contact_released_at=timezone.now() - timedelta(days=1),
+        )
+        Bid.objects.create(listing=self.sold, bidder=self.winner, amount=Decimal("150"))
+
+        self.unsold = Listing.objects.create(
+            seller=self.seller, title="Beach Bomb Rough", description="d", condition="loose_played",
+            starting_price=Decimal("50"), min_increment=Decimal("5"),
+            closing_time=timezone.now() - timedelta(days=1), status="closed_unsold",
+        )
+
+        self.client.force_login(self.admin)
+
+    def _get(self, **params):
+        return self.client.get(reverse("listings:closed_results"), params)
+
+    def test_search_by_title_fragment_is_case_insensitive(self):
+        res = self._get(q="twin mill")
+        self.assertContains(res, "Twin Mill Custom")
+        self.assertNotContains(res, "Beach Bomb Rough")
+
+    def test_search_by_seller_phone(self):
+        res = self._get(q=self.seller.phone)
+        self.assertContains(res, "Twin Mill Custom")
+        self.assertContains(res, "Beach Bomb Rough")
+
+    def test_search_by_winner_name(self):
+        res = self._get(q=self.winner.first_name)
+        self.assertContains(res, "Twin Mill Custom")
+        self.assertNotContains(res, "Beach Bomb Rough")
+
+    def test_search_by_reference_number(self):
+        """The listing's own id, shown on the page as "Ref #" -- this
+        system has no separate per-bid number, the closed listing IS what
+        a caller referencing "my bid" actually means."""
+        res = self._get(q=str(self.sold.id))
+        self.assertContains(res, "Twin Mill Custom")
+        self.assertNotContains(res, "Beach Bomb Rough")
+
+    def test_search_with_no_matches_shows_the_empty_state(self):
+        res = self._get(q="no such listing exists")
+        self.assertContains(res, "No closed auctions match that search.")
+
+    def test_status_filter_sold_only(self):
+        res = self._get(status="closed_sold")
+        self.assertContains(res, "Twin Mill Custom")
+        self.assertNotContains(res, "Beach Bomb Rough")
+
+    def test_status_filter_unsold_only(self):
+        res = self._get(status="closed_unsold")
+        self.assertNotContains(res, "Twin Mill Custom")
+        self.assertContains(res, "Beach Bomb Rough")
+
+    def test_search_and_status_filter_combine(self):
+        res = self._get(q=self.seller.phone, status="closed_unsold")
+        self.assertNotContains(res, "Twin Mill Custom")
+        self.assertContains(res, "Beach Bomb Rough")
+
+    def test_query_count_does_not_grow_with_result_size(self):
+        """The actual N+1 proof: query count with one small result set must
+        equal query count with a much larger one. If select_related/
+        prefetch_related were ever accidentally dropped (e.g. someone
+        "simplifies" the queryset later), this is what would catch it --
+        not a code read, an assertion that fails."""
+        with CaptureQueriesContext(connection) as small:
+            self.client.get(reverse("listings:closed_results"))
+        small_count = len(small.captured_queries)
+
+        # Blow the result set up: 10 more closed, sold listings, each with
+        # 3 bids of their own -- if bidder/seller/winner access or the bid
+        # history were ever N+1, query count would scale with this.
+        for i in range(10):
+            extra_seller = _complete_profile(User.objects.create(phone=f"+9190000001{i:02d}"))
+            MemberStanding.objects.create(user=extra_seller)
+            extra_winner = _complete_profile(User.objects.create(phone=f"+9190000002{i:02d}"))
+            MemberStanding.objects.create(user=extra_winner)
+            extra_listing = Listing.objects.create(
+                seller=extra_seller, title=f"Extra Listing {i}", description="d", condition="moc",
+                starting_price=Decimal("100"), min_increment=Decimal("10"),
+                closing_time=timezone.now() - timedelta(days=1), status="closed_sold",
+                winner=extra_winner, winning_bid_amount=Decimal("200"),
+                contact_released_at=timezone.now() - timedelta(days=1),
+            )
+            for j in range(3):
+                bidder = _complete_profile(User.objects.create(phone=f"+9190000003{i:02d}{j}"))
+                MemberStanding.objects.create(user=bidder)
+                Bid.objects.create(listing=extra_listing, bidder=bidder, amount=Decimal(100 + j))
+
+        with CaptureQueriesContext(connection) as large:
+            self.client.get(reverse("listings:closed_results"))
+        large_count = len(large.captured_queries)
+
+        self.assertEqual(
+            small_count, large_count,
+            f"Query count grew from {small_count} (2 listings) to {large_count} (12 listings) -- "
+            f"this is an N+1, the page is issuing one extra query per row somewhere.",
+        )
+
+
+class PastAuctionsViewTests(TestCase):
+    """The PUBLIC results page (listings:past_auctions) -- everything
+    ClosedListingsSearchTests checks for the staff-only version, minus the
+    two things that page deliberately doesn't expose: phone numbers and
+    the numeric reference number (see past_auctions_view's docstring)."""
+
+    def setUp(self):
+        self.seller = _complete_profile(User.objects.create(phone="+919000000097"))
+        MemberStanding.objects.create(user=self.seller)
+        self.winner = _complete_profile(User.objects.create(phone="+919000000098"))
+        MemberStanding.objects.create(user=self.winner)
+
+        self.sold = Listing.objects.create(
+            seller=self.seller, title="Twin Mill Custom", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=timezone.now() - timedelta(days=1), status="closed_sold",
+            winner=self.winner, winning_bid_amount=Decimal("150"),
+            contact_released_at=timezone.now() - timedelta(days=1),
+        )
+        Bid.objects.create(listing=self.sold, bidder=self.winner, amount=Decimal("150"))
+
+        self.unsold = Listing.objects.create(
+            seller=self.seller, title="Beach Bomb Rough", description="d", condition="loose_played",
+            starting_price=Decimal("50"), min_increment=Decimal("5"),
+            closing_time=timezone.now() - timedelta(days=1), status="closed_unsold",
+        )
+
+    def _get(self, **params):
+        return self.client.get(reverse("listings:past_auctions"), params)
+
+    def test_anonymous_visitor_can_reach_the_page(self):
+        res = self._get()
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, "Twin Mill Custom")
+        self.assertContains(res, "Beach Bomb Rough")
+
+    def test_never_shows_a_phone_number(self):
+        res = self._get()
+        self.assertNotContains(res, self.seller.phone)
+        self.assertNotContains(res, self.winner.phone)
+
+    def test_never_shows_the_sequential_reference_number(self):
+        """The staff-only page shows "Ref #{{ listing.id }}" -- the public
+        page must never leak that plain sequential id, only the
+        non-enumerable confirmation_code (a UUID prefix)."""
+        res = self._get()
+        self.assertNotContains(res, f"Ref #{self.sold.id}")
+        self.assertContains(res, self.sold.confirmation_code)
+
+    def test_a_live_listing_does_not_appear(self):
+        Listing.objects.create(
+            seller=self.seller, title="Still Live", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=timezone.now() + timedelta(hours=1), status="live",
+        )
+        res = self._get()
+        self.assertNotContains(res, "Still Live")
+
+    def test_search_by_title_is_case_insensitive(self):
+        res = self._get(q="twin mill")
+        self.assertContains(res, "Twin Mill Custom")
+        self.assertNotContains(res, "Beach Bomb Rough")
+
+    def test_search_does_not_match_on_phone_number(self):
+        """Proves the "title only" restriction actually holds -- unlike
+        the staff page, searching a phone number here must find nothing,
+        not quietly fall back to matching seller/winner."""
+        res = self._get(q=self.seller.phone)
+        self.assertContains(res, "No past auctions match that search.")
+
+    def test_shows_a_placeholder_thumb_when_a_listing_has_no_photo(self):
+        res = self._get()
+        self.assertContains(res, "card-thumb-placeholder")
+
+    def test_shows_the_first_photo_as_a_thumbnail(self):
+        ListingPhoto.objects.create(listing=self.sold, image=_fake_photo(), sort_order=0)
+        res = self._get()
+        self.assertContains(res, "card-thumb\"")
+
+    def test_nav_link_is_visible_to_an_anonymous_visitor(self):
+        res = self.client.get(reverse("listings:list"))
+        self.assertContains(res, reverse("listings:past_auctions"))
+
+    def test_query_count_does_not_grow_with_result_size(self):
+        with CaptureQueriesContext(connection) as small:
+            self._get()
+        small_count = len(small.captured_queries)
+
+        for i in range(10):
+            extra_seller = _complete_profile(User.objects.create(phone=f"+9190000004{i:02d}"))
+            MemberStanding.objects.create(user=extra_seller)
+            extra_winner = _complete_profile(User.objects.create(phone=f"+9190000005{i:02d}"))
+            MemberStanding.objects.create(user=extra_winner)
+            extra_listing = Listing.objects.create(
+                seller=extra_seller, title=f"Extra Listing {i}", description="d", condition="moc",
+                starting_price=Decimal("100"), min_increment=Decimal("10"),
+                closing_time=timezone.now() - timedelta(days=1), status="closed_sold",
+                winner=extra_winner, winning_bid_amount=Decimal("200"),
+                contact_released_at=timezone.now() - timedelta(days=1),
+            )
+            ListingPhoto.objects.create(listing=extra_listing, image=_fake_photo(), sort_order=0)
+            for j in range(3):
+                bidder = _complete_profile(User.objects.create(phone=f"+9190000006{i:02d}{j}"))
+                MemberStanding.objects.create(user=bidder)
+                Bid.objects.create(listing=extra_listing, bidder=bidder, amount=Decimal(100 + j))
+
+        with CaptureQueriesContext(connection) as large:
+            self._get()
+        large_count = len(large.captured_queries)
+
+        self.assertEqual(
+            small_count, large_count,
+            f"Query count grew from {small_count} (2 listings) to {large_count} (12 listings) -- "
+            f"this is an N+1 on the public page.",
+        )

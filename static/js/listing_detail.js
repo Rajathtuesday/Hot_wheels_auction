@@ -27,6 +27,15 @@
     return `closes in ${seconds}s`;
   }
 
+  // The countdown reaching zero only updates the text in this one div --
+  // the status badge and the "place a bid" section live in the surrounding
+  // page, which htmx's polling never touches (only #current-bid and
+  // #bid-history get swapped). Without a reload, someone who keeps a
+  // listing's page open past its closing time would keep seeing a "Live"
+  // badge and an active bid form indefinitely, even though the amount and
+  // history below them are updating correctly.
+  let reloadScheduled = false;
+
   function tick() {
     const countdownEl = document.querySelector("#current-bid .countdown");
     if (!countdownEl) return;
@@ -35,6 +44,15 @@
     const label = countdownEl.querySelector(".countdown-remaining");
     if (label) label.textContent = formatRemaining(remaining);
     countdownEl.classList.toggle("closing-soon", remaining > 0 && remaining < 5 * 60 * 1000);
+
+    if (remaining <= 0 && !reloadScheduled) {
+      reloadScheduled = true;
+      // Wait for at least one more 7s htmx poll first -- that poll is what
+      // actually closes the listing server-side (see
+      // listings/views.py::_close_if_due_then_refetch), so reloading
+      // immediately could still race ahead of it and reload too early.
+      setTimeout(() => window.location.reload(), 8000);
+    }
   }
 
   setInterval(tick, 1000);

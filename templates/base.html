@@ -13,11 +13,13 @@
   <a class="brand" href="{% url 'listings:list' %}">Hot Wheels Auctions</a>
   <button class="nav-toggle" type="button" aria-label="Menu" aria-expanded="false" onclick="document.querySelector('header.site nav').classList.toggle('open')">&#9776;</button>
   <nav>
+    <a href="{% url 'listings:past_auctions' %}">Past auctions</a>
     {% if user.is_authenticated %}
       <a href="{% url 'listings:submit' %}">List a car</a>
       <a href="{% url 'listings:my_listings' %}">My listings</a>
       {% if user.is_staff %}
         <a href="{% url 'listings:pending_review' %}">Review listings{% if pending_review_count %} ({{ pending_review_count }}){% endif %}</a>
+        <a href="{% url 'listings:closed_results' %}">Auction results</a>
       {% endif %}
       <a href="{% url 'accounts:logout' %}">Log out ({{ user.phone }})</a>
     {% else %}

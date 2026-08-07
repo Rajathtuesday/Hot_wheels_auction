@@ -1,14 +1,31 @@
+{% load listing_extras %}
 {% comment %}
 Polled by htmx every 7s, same as _current_bid.html -- split into its own
 partial/div specifically so a new bid shows up in this list for every
 viewer within 7s (or immediately for the bidder themselves, see
 listing_detail.js's post-bid refresh), not just in the "current bid"
 figure above it.
+
+Timestamps use the time_with_ms filter (listings/templatetags/listing_extras.py)
+-- millisecond precision, not Django's default (no seconds at all) or its
+built-in "u" microseconds format (6 digits, more than needed). With
+several bids landing close together near a closing time, "who bid first"
+at minute or even second resolution can still be genuinely ambiguous;
+milliseconds resolve it. bids is already ordered highest-amount-first
+(see listings/views.py), so forloop.first is exactly the winning bid once
+the listing has actually closed sold -- highlighted so it doesn't have to
+be worked out by eye from the amount column alone.
 {% endcomment %}
+<div class="table-scroll">
 <table class="bids">
   {% for bid in bids %}
-    <tr><td>&#8377;{{ bid.amount }}</td><td>{{ bid.bidder.display_name }}</td><td>{{ bid.created_at }}</td></tr>
+    <tr{% if forloop.first and listing.status == "closed_sold" %} class="winning-bid"{% endif %}>
+      <td>&#8377;{{ bid.amount }}{% if forloop.first and listing.status == "closed_sold" %} <span class="status-badge status-closed_sold">Winner</span>{% endif %}</td>
+      <td>{{ bid.bidder.display_name }}</td>
+      <td>{{ bid.created_at|time_with_ms }}</td>
+    </tr>
   {% empty %}
-    <tr><td>No bids yet.</td></tr>
+    <tr><td colspan="3">No bids yet.</td></tr>
   {% endfor %}
 </table>
+</div>

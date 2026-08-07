@@ -1,5 +1,5 @@
 # accounts/services/otp_service.py
-import random
+import secrets
 from datetime import timedelta
 
 from django.conf import settings
@@ -55,7 +55,12 @@ def request_otp(phone: str, ip: str = "") -> PhoneOTP:
     if recent and (timezone.now() - recent.created_at) < RESEND_COOLDOWN:
         raise OTPRequestThrottled("Wait a few seconds before requesting another code.")
 
-    code = f"{random.randint(0, 10 ** settings.OTP_LENGTH - 1):0{settings.OTP_LENGTH}d}"
+    # secrets.randbelow(), not random.randint() -- this code gates account
+    # access, it needs a CSPRNG, not the Mersenne Twister `random` uses
+    # (predictable from enough prior output, the wrong primitive for
+    # anything security-critical even though attempts are already capped
+    # at OTP_MAX_ATTEMPTS and the code expires in OTP_VALIDITY_MINUTES).
+    code = f"{secrets.randbelow(10 ** settings.OTP_LENGTH):0{settings.OTP_LENGTH}d}"
     otp = PhoneOTP.objects.create(
         phone=phone,
         code_hash=make_password(code),
