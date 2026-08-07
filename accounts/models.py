@@ -27,8 +27,49 @@ class User(AbstractUser):
     # identity data, not auction data.
     whatsapp_number = models.CharField(max_length=15, blank=True)
 
+    # Collected via accounts.views.complete_profile_view, not at OTP time --
+    # blank=True here on purpose, a user can legitimately exist mid-flow
+    # (phone verified, profile not yet completed). See has_complete_profile
+    # below for the actual gate, enforced by core.middleware.ProfileCompletionMiddleware
+    # plus the same defense-in-depth checks bidding/listings already use for is_suspended.
+    city = models.CharField(max_length=100, blank=True)
+    address_line = models.CharField(max_length=255, blank=True)
+    pincode = models.CharField(max_length=6, blank=True)
+
     USERNAME_FIELD = "phone"
     REQUIRED_FIELDS = []
+
+    @property
+    def has_complete_profile(self):
+        """True once every field the registration flow requires beyond
+        phone+OTP has been filled in. Computed live (not a cached flag) so
+        it can never drift out of sync if a field is later edited directly
+        in admin -- the trade-off is one extra truthiness check per gated
+        request, cheap compared to that correctness guarantee."""
+        return bool(
+            self.first_name and self.last_name and self.email
+            and self.city and self.address_line and self.pincode
+        )
+
+    @property
+    def display_name(self):
+        """First name + last-initial (e.g. "Arjun R.") -- what shows up
+        anywhere this user's identity needs to be visible to OTHER members
+        (bid history, the "Seller: ..." line on a listing) without leaking
+        their phone number. The only place a raw phone number is meant to
+        be shown to another member at all is listings.contact_reveal_view,
+        and only after a listing closes -- everywhere else, including
+        here, must never fall back to self.phone.
+
+        Falls back to "Member" for an account that bypassed profile
+        completion entirely (e.g. an admin-created account with no name
+        set) -- every account that reaches here through the normal
+        bid/list flow already has first_name/last_name, since
+        has_complete_profile is enforced before either is possible."""
+        if self.first_name:
+            last_initial = f" {self.last_name[0]}." if self.last_name else ""
+            return f"{self.first_name}{last_initial}"
+        return "Member"
 
     def __str__(self):
         return self.phone
@@ -95,6 +136,13 @@ class MemberStanding(models.Model):
         if/when enough of them justifies a suspend()."""
         self.warning_count = models.F("warning_count") + 1
         self.save(update_fields=["warning_count"])
+        # F() leaves warning_count as an unresolved CombinedExpression on
+        # THIS Python object until it's read back from the DB -- any code
+        # that compares it right after calling apply_warning() (e.g.
+        # listings.services.listing_service._seller_is_trusted) would
+        # otherwise crash with "'>' not supported between instances of
+        # 'CombinedExpression' and 'int'".
+        self.refresh_from_db(fields=["warning_count"])
 
     def suspend(self, reason, by_user=None):
         """Suspend this member's account, recording why and who did it.

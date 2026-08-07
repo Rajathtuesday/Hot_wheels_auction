@@ -6,14 +6,19 @@
 <title>{% block title %}Hot Wheels Auctions{% endblock %}</title>
 <link rel="stylesheet" href="{% static 'css/theme.css' %}">
 <script src="https://unpkg.com/htmx.org@1.9.12" defer></script>
+{% block extra_css %}{% endblock %}
 </head>
 <body>
 <header class="site">
   <a class="brand" href="{% url 'listings:list' %}">Hot Wheels Auctions</a>
+  <button class="nav-toggle" type="button" aria-label="Menu" aria-expanded="false" onclick="document.querySelector('header.site nav').classList.toggle('open')">&#9776;</button>
   <nav>
     {% if user.is_authenticated %}
       <a href="{% url 'listings:submit' %}">List a car</a>
       <a href="{% url 'listings:my_listings' %}">My listings</a>
+      {% if user.is_staff %}
+        <a href="{% url 'listings:pending_review' %}">Review listings{% if pending_review_count %} ({{ pending_review_count }}){% endif %}</a>
+      {% endif %}
       <a href="{% url 'accounts:logout' %}">Log out ({{ user.phone }})</a>
     {% else %}
       <a href="{% url 'accounts:request_otp' %}">Log in / Register</a>
@@ -21,7 +26,15 @@
   </nav>
 </header>
 <div class="wrap">
+{% if messages %}
+  <ul class="messages">
+    {% for message in messages %}
+      <li class="msg-{{ message.tags }}">{{ message }}</li>
+    {% endfor %}
+  </ul>
+{% endif %}
 {% block content %}{% endblock %}
 </div>
+{% block extra_js %}{% endblock %}
 </body>
 </html>

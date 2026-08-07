@@ -1,6 +1,15 @@
 # listings/models.py
+import uuid
+from datetime import timedelta
+
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
+
+# How long a seller has to change their mind and pull a listing themselves
+# before it needs an admin's help (moderation.services or a "contact us").
+# Only available with zero bids on it -- see Listing.can_be_withdrawn.
+WITHDRAWAL_WINDOW = timedelta(hours=1)
 
 
 class Listing(models.Model):
@@ -8,7 +17,20 @@ class Listing(models.Model):
     One car up for auction. `status` is local vocabulary -- no external
     provider owns this state, unlike Phase 2's Payment model which partly
     mirrors Razorpay's own status values.
+
+    `public_id` is what every listings/bidding URL is keyed on, `pk`/`id`
+    never leaves the server. This project's original design plan called
+    for plain auto-increment PKs everywhere (see DJANGO_APPS_AND_MODELS_PLAN.md
+    -- deliberately not copying Silvora's UUID convention, since this is an
+    operational marketplace, not a security-sensitive vault). That's still
+    true internally: every FK, join, and index in this project stays on the
+    integer pk, which is smaller and faster. `public_id` only exists at the
+    URL/API boundary, so a sequential integer id is never exposed to a
+    browser or scraper (which would otherwise make every listing trivially
+    enumerable by walking /listings/1/, /listings/2/, ...).
     """
+    public_id = models.UUIDField(default=uuid.uuid4, editable=False, unique=True, db_index=True)
+
     STATUS_CHOICES = (
         ("draft", "Draft"),
         ("pending_approval", "Pending Approval"),
@@ -40,9 +62,22 @@ class Listing(models.Model):
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="draft")
     approved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
-        help_text="Admin who approved a member-submitted listing. Null for admin-authored listings, which skip approval entirely.",
+        help_text="The admin who approved or rejected this listing. Null either for admin-authored listings "
+                   "(which skip review entirely) or for a trusted-seller auto-approval (see "
+                   "listings.services.listing_service._seller_is_trusted) -- approved_at being set with "
+                   "approved_by null is exactly how the review UI tells those two apart from a human decision.",
     )
     approved_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.TextField(
+        blank=True, help_text="Set by reject_listing() when an admin declines a submission -- shown to the "
+                               "seller on their my_listings page so a rejection isn't a silent dead end.",
+    )
+    withdrawn_at = models.DateTimeField(
+        null=True, blank=True,
+        help_text="Set by withdraw_listing() when the SELLER pulls their own listing (status becomes "
+                   "'cancelled', same as an admin rejection) -- distinguishes 'you withdrew this' from "
+                   "'an admin rejected this' on my_listings.html, since both share the cancelled status.",
+    )
 
     # Denormalized read cache only. Always re-derived from Bid inside the
     # same locked transaction that writes it (bidding.services.bid_service)
@@ -73,6 +108,21 @@ class Listing(models.Model):
         indexes = [
             models.Index(fields=["status", "closing_time"]),  # close_expired_listings' main query
         ]
+
+    @property
+    def can_be_withdrawn(self):
+        """True if the seller can still pull this listing themselves,
+        right now: within WITHDRAWAL_WINDOW of posting it, only while it's
+        still live or pending_approval, and only if nobody has bid on it
+        yet. That last part isn't a technical restriction, it's a trust
+        one -- letting a seller yank a listing that already has a real bid
+        on it would burn whoever bid on it in good faith. Computed live,
+        not cached, same reasoning as has_complete_profile."""
+        if self.status not in ("live", "pending_approval"):
+            return False
+        if self.bid_count > 0:
+            return False
+        return timezone.now() <= self.created_at + WITHDRAWAL_WINDOW
 
     def __str__(self):
         return f"{self.title} ({self.get_status_display()})"

@@ -30,3 +30,7 @@ class PhoneOTPAdmin(admin.ModelAdmin):
 class MemberStandingAdmin(admin.ModelAdmin):
     list_display = ("user", "warning_count", "is_suspended", "dispute_count")
     list_filter = ("is_suspended",)
+    # "user" in list_display renders via User.__str__() per row -- without
+    # this, Django admin's changelist fires one extra query per row to
+    # resolve it (a genuine N+1 on this page, not a hypothetical one).
+    list_select_related = ("user",)

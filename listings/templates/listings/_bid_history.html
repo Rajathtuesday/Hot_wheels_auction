@@ -1,0 +1,14 @@
+{% comment %}
+Polled by htmx every 7s, same as _current_bid.html -- split into its own
+partial/div specifically so a new bid shows up in this list for every
+viewer within 7s (or immediately for the bidder themselves, see
+listing_detail.js's post-bid refresh), not just in the "current bid"
+figure above it.
+{% endcomment %}
+<table class="bids">
+  {% for bid in bids %}
+    <tr><td>&#8377;{{ bid.amount }}</td><td>{{ bid.bidder.display_name }}</td><td>{{ bid.created_at }}</td></tr>
+  {% empty %}
+    <tr><td>No bids yet.</td></tr>
+  {% endfor %}
+</table>

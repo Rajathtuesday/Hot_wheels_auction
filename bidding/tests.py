@@ -19,18 +19,32 @@ from .services.bid_service import (
     BidderSuspended,
     BidTooLow,
     ListingAlreadyClosed,
+    ProfileIncomplete,
     ShillBidRejected,
     place_bid,
 )
 
 
+def _complete_profile(user):
+    """Fills in the six fields accounts.models.User.has_complete_profile
+    checks, so a fixture user can pass place_bid()'s ProfileIncomplete gate.
+    Every bidder/seller fixture in this file needs this now that the gate
+    is unconditional -- only test_bidder_with_incomplete_profile_cannot_bid
+    deliberately skips it."""
+    user.first_name, user.last_name = "Test", "User"
+    user.email = f"{user.phone.lstrip('+')}@example.com"
+    user.city, user.address_line, user.pincode = "Bengaluru", "123 MG Road", "560001"
+    user.save()
+    return user
+
+
 class BidServiceTests(TestCase):
     def setUp(self):
-        self.seller = User.objects.create(phone="+911111111111")
+        self.seller = _complete_profile(User.objects.create(phone="+911111111111"))
         MemberStanding.objects.create(user=self.seller)
-        self.bidder1 = User.objects.create(phone="+912222222222")
+        self.bidder1 = _complete_profile(User.objects.create(phone="+912222222222"))
         MemberStanding.objects.create(user=self.bidder1)
-        self.bidder2 = User.objects.create(phone="+913333333333")
+        self.bidder2 = _complete_profile(User.objects.create(phone="+913333333333"))
         MemberStanding.objects.create(user=self.bidder2)
 
         self.listing = Listing.objects.create(
@@ -59,6 +73,17 @@ class BidServiceTests(TestCase):
         self.bidder1.standing.suspend(reason="testing")
         with self.assertRaises(BidderSuspended):
             place_bid(listing_id=self.listing.id, bidder=self.bidder1, amount=Decimal("550"))
+        self.assertEqual(Bid.objects.count(), 0)
+
+    def test_bidder_with_incomplete_profile_cannot_bid(self):
+        """A bidder who verified via OTP but never finished
+        accounts:complete_profile must be blocked here too -- this is the
+        defense-in-depth counterpart to core.middleware.ProfileCompletionMiddleware,
+        which only covers the page-browsing UX, not a direct call."""
+        incomplete_bidder = User.objects.create(phone="+914444444444")
+        MemberStanding.objects.create(user=incomplete_bidder)
+        with self.assertRaises(ProfileIncomplete):
+            place_bid(listing_id=self.listing.id, bidder=incomplete_bidder, amount=Decimal("550"))
         self.assertEqual(Bid.objects.count(), 0)
 
     def test_bid_below_minimum_increment_is_rejected(self):
@@ -124,11 +149,11 @@ class BidConcurrencyTests(TransactionTestCase):
     """
 
     def setUp(self):
-        self.seller = User.objects.create(phone="+911111111111")
+        self.seller = _complete_profile(User.objects.create(phone="+911111111111"))
         MemberStanding.objects.create(user=self.seller)
-        self.bidder1 = User.objects.create(phone="+912222222222")
+        self.bidder1 = _complete_profile(User.objects.create(phone="+912222222222"))
         MemberStanding.objects.create(user=self.bidder1)
-        self.bidder2 = User.objects.create(phone="+913333333333")
+        self.bidder2 = _complete_profile(User.objects.create(phone="+913333333333"))
         MemberStanding.objects.create(user=self.bidder2)
 
         self.listing = Listing.objects.create(

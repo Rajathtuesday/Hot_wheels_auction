@@ -1,8 +1,16 @@
 {% comment %}
-Polled by htmx every few seconds -- the whole "hybrid" live-update
-mechanism, no WebSockets. Kept tiny on purpose.
+Polled by htmx every 7s -- the whole "hybrid" live-update mechanism, no
+WebSockets. The countdown text itself is filled in and kept ticking by
+static/js/listing_detail.js, which reads data-closing-time fresh off this
+element's DOM every second -- so after htmx swaps this partial back in
+(e.g. because a bid landed inside the anti-snipe window and pushed
+closing_time out), the very next tick automatically picks up the new time
+with no extra event wiring needed.
 {% endcomment %}
 <div class="bid-amount">
-  {% if listing.current_high_bid_amount %}₹{{ listing.current_high_bid_amount }}{% else %}₹{{ listing.starting_price }} (starting){% endif %}
+  {% if listing.current_high_bid_amount %}&#8377;{{ listing.current_high_bid_amount }}{% else %}&#8377;{{ listing.starting_price }} (starting){% endif %}
 </div>
-<div class="countdown">{{ listing.bid_count }} bid{{ listing.bid_count|pluralize }} · closes {{ listing.closing_time }}</div>
+<div class="countdown" data-closing-time="{{ listing.closing_time|date:'c' }}">
+  {{ listing.bid_count }} bid{{ listing.bid_count|pluralize }} &middot; <span class="countdown-remaining">closes {{ listing.closing_time }}</span>
+  {% if active_viewers > 1 %}&middot; <span class="viewer-count">{{ active_viewers }} people viewing now</span>{% endif %}
+</div>

@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Review listings{% endblock %}
+{% block content %}
+<h1>Listings awaiting review</h1>
+<p class="section-hint">Trusted sellers (a clean record + a few prior approved listings) skip this queue entirely -- see AUTO_APPROVE_MIN_CLEAN_LISTINGS in listing_service.py.</p>
+
+{% if not listings %}
+  <p>Nothing waiting on review right now.</p>
+{% endif %}
+
+{% for listing in listings %}
+  <div class="card">
+    <a class="title" href="{% url 'listings:detail' listing.public_id %}">{{ listing.title }}</a>
+    <div class="meta">
+      Seller: {{ listing.seller.phone }} ({{ listing.seller.first_name }} {{ listing.seller.last_name }}, {{ listing.seller.city }})
+      &middot; Condition: {{ listing.get_condition_display }}
+      &middot; Starting &#8377;{{ listing.starting_price }}, +&#8377;{{ listing.min_increment }} increment
+      &middot; Closes {{ listing.closing_time }}
+    </div>
+    <p>{{ listing.description }}</p>
+
+    {% if listing.photos.all %}
+    <div class="photo-grid">
+      {% for photo in listing.photos.all %}
+        <div class="thumb"><img src="{{ photo.image.url }}" alt="{{ listing.title }} photo {{ forloop.counter }}"></div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <form method="post" action="{% url 'listings:approve_listing' listing.pk %}" style="display:inline">
+      {% csrf_token %}
+      <button type="submit">Approve</button>
+    </form>
+
+    <details style="display:inline-block; margin-left: 8px;">
+      <summary style="display:inline; cursor:pointer; color: var(--danger);">Reject...</summary>
+      <form method="post" action="{% url 'listings:reject_listing' listing.pk %}">
+        {% csrf_token %}
+        <p>
+          <label for="reason-{{ listing.pk }}">Reason (shown to the seller)</label>
+          <textarea id="reason-{{ listing.pk }}" name="reason" rows="2" required></textarea>
+        </p>
+        <button type="submit" class="secondary">Confirm reject</button>
+      </form>
+    </details>
+  </div>
+{% endfor %}
+{% endblock %}

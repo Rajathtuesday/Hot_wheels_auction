@@ -2,7 +2,8 @@
 {% block title %}Report a member{% endblock %}
 {% block content %}
 <h1>Report {{ reported_user.phone }}</h1>
-<p class="meta">This is only visible to admin, not public.</p>
+<p class="section-hint">This is only visible to admin, not public.</p>
+<div class="card">
 <form method="post">
   {% csrf_token %}
   {{ form.non_field_errors }}
@@ -15,4 +16,5 @@
   {% endfor %}
   <button type="submit">Submit report</button>
 </form>
+</div>
 {% endblock %}

@@ -7,10 +7,44 @@
 {% endif %}
 {% for listing in listings %}
   <div class="card">
-    <a class="title" href="{% url 'listings:detail' listing.pk %}">{{ listing.title }}</a>
-    <div class="meta">{{ listing.get_status_display }}
-      {% if listing.current_high_bid_amount %} · Current bid ₹{{ listing.current_high_bid_amount }}{% endif %}
-    </div>
+    <a class="title" href="{% url 'listings:detail' listing.public_id %}">{{ listing.title }}</a>
+
+    {% if listing.status == "live" %}
+      <div class="meta">
+        Live &middot;
+        {% if listing.current_high_bid_amount %}
+          Current bid &#8377;{{ listing.current_high_bid_amount }} ({{ listing.bid_count }} bid{{ listing.bid_count|pluralize }})
+        {% else %}
+          No bids yet, starting at &#8377;{{ listing.starting_price }}
+        {% endif %}
+        &middot; Closes {{ listing.closing_time }}
+        {% if not listing.approved_by and listing.approved_at %} &middot; Auto-approved{% endif %}
+      </div>
+    {% elif listing.status == "pending_approval" %}
+      <div class="meta">Pending approval &middot; submitted {{ listing.created_at }}</div>
+    {% elif listing.status == "closed_sold" %}
+      <div class="meta">Sold for &#8377;{{ listing.winning_bid_amount }} to {{ listing.winner.display_name }}</div>
+    {% elif listing.status == "closed_unsold" %}
+      <div class="meta">Closed &middot; no valid bids</div>
+    {% elif listing.status == "cancelled" %}
+      <div class="meta">Cancelled</div>
+    {% endif %}
+
+    {% if listing.status == "cancelled" %}
+      {% if listing.withdrawn_at %}
+        <p class="section-hint">You withdrew this listing on {{ listing.withdrawn_at }}.</p>
+      {% elif listing.rejection_reason %}
+        <p class="msg-error">Not approved: {{ listing.rejection_reason }}</p>
+      {% endif %}
+    {% endif %}
+
+    {% if listing.can_be_withdrawn %}
+      <form method="post" action="{% url 'listings:withdraw_listing' listing.public_id %}" onsubmit="return confirm('Withdraw this listing? This can\'t be undone.');">
+        {% csrf_token %}
+        <button type="submit" class="secondary">Withdraw</button>
+      </form>
+      <p class="section-hint">You can withdraw for up to 1 hour after posting, as long as nobody has bid yet.</p>
+    {% endif %}
   </div>
 {% endfor %}
 {% endblock %}

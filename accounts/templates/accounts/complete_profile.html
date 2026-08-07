@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Complete your profile{% endblock %}
+{% block content %}
+<h1>Finish setting up your account</h1>
+<p class="section-hint">We need these details before you can bid, list, or contact anyone -- winners and sellers exchange this after an auction closes.</p>
+<form method="post" class="form-grid">
+  {% csrf_token %}
+  {{ form.non_field_errors }}
+  <p><label for="{{ form.first_name.id_for_label }}">First name <span class="req">*</span></label>{{ form.first_name }}{{ form.first_name.errors }}</p>
+  <p><label for="{{ form.last_name.id_for_label }}">Last name <span class="req">*</span></label>{{ form.last_name }}{{ form.last_name.errors }}</p>
+  <p class="full"><label for="{{ form.email.id_for_label }}">Email <span class="req">*</span></label>{{ form.email }}{{ form.email.errors }}</p>
+  <p class="full"><label for="{{ form.address_line.id_for_label }}">Address <span class="req">*</span></label>{{ form.address_line }}{{ form.address_line.errors }}</p>
+  <p><label for="{{ form.city.id_for_label }}">City <span class="req">*</span></label>{{ form.city }}{{ form.city.errors }}</p>
+  <p><label for="{{ form.pincode.id_for_label }}">Pincode <span class="req">*</span></label>{{ form.pincode }}{{ form.pincode.errors }}</p>
+  <p class="full">
+    <input type="hidden" name="next" value="{{ next }}">
+    <button type="submit">Save and continue</button>
+  </p>
+</form>
+{% endblock %}

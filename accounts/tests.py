@@ -4,6 +4,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.contrib.auth.hashers import make_password
 from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
 
 from .models import MemberStanding, PhoneOTP, User
@@ -21,6 +22,14 @@ def _make_otp(code="123456", **overrides):
     defaults = {"phone": PHONE, "code_hash": make_password(code), "expires_at": timezone.now() + timedelta(minutes=10)}
     defaults.update(overrides)
     return PhoneOTP.objects.create(**defaults)
+
+
+def _complete_profile_data():
+    """The full set of fields accounts.forms.CompleteProfileForm requires."""
+    return {
+        "first_name": "Test", "last_name": "User", "email": "test@example.com",
+        "city": "Bengaluru", "address_line": "123 MG Road", "pincode": "560001",
+    }
 
 
 class OTPServiceTests(TestCase):
@@ -70,3 +79,100 @@ class OTPServiceTests(TestCase):
 
         self.assertEqual(user1.id, user2.id)
         self.assertEqual(User.objects.filter(phone=PHONE).count(), 1)
+
+
+class ProfileCompletionMiddlewareTests(TestCase):
+    """core.middleware.ProfileCompletionMiddleware -- the central redirect
+    gate for the human-browsing UX (see bidding/listings tests for the
+    independent service-layer enforcement of the same rule)."""
+
+    def setUp(self):
+        self.user = User.objects.create(phone="+919000000010")
+        MemberStanding.objects.create(user=self.user)
+
+    def test_incomplete_profile_is_redirected_to_complete_profile(self):
+        self.client.force_login(self.user)
+        res = self.client.get(reverse("listings:list"))
+        self.assertEqual(res.status_code, 302)
+        self.assertIn(reverse("accounts:complete_profile"), res.url)
+
+    def test_complete_profile_is_never_redirected(self):
+        for field, value in _complete_profile_data().items():
+            setattr(self.user, field, value)
+        self.user.save()
+
+        self.client.force_login(self.user)
+        res = self.client.get(reverse("listings:list"))
+        self.assertEqual(res.status_code, 200)
+
+    def test_anonymous_visitors_are_never_redirected(self):
+        res = self.client.get(reverse("listings:list"))
+        self.assertEqual(res.status_code, 200)
+
+    def test_the_complete_profile_page_itself_is_exempt(self):
+        """Otherwise an incomplete profile would redirect to a page that
+        immediately redirects back to itself."""
+        self.client.force_login(self.user)
+        res = self.client.get(reverse("accounts:complete_profile"))
+        self.assertEqual(res.status_code, 200)
+
+    def test_admin_is_exempt_even_with_an_incomplete_profile(self):
+        self.user.is_staff = True
+        self.user.is_superuser = True
+        self.user.save()
+
+        self.client.force_login(self.user)
+        res = self.client.get("/admin/")
+        self.assertEqual(res.status_code, 200)
+
+
+class CompleteProfileViewTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create(phone="+919000000011")
+        MemberStanding.objects.create(user=self.user)
+        self.client.force_login(self.user)
+
+    def test_saves_profile_and_redirects_to_the_homepage_by_default(self):
+        res = self.client.post(reverse("accounts:complete_profile"), _complete_profile_data())
+
+        self.assertEqual(res.status_code, 302)
+        self.assertEqual(res.url, reverse("listings:list"))
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.has_complete_profile)
+
+    def test_redirects_to_a_same_site_next_url_when_given(self):
+        target = reverse("listings:my_listings")
+        data = {**_complete_profile_data(), "next": target}
+
+        res = self.client.post(reverse("accounts:complete_profile"), data)
+
+        self.assertEqual(res.url, target)
+
+    def test_rejects_an_off_site_next_url(self):
+        """django.utils.http.url_has_allowed_host_and_scheme guards this --
+        without it, ?next= would be an open redirect."""
+        data = {**_complete_profile_data(), "next": "https://evil.example.com/"}
+
+        res = self.client.post(reverse("accounts:complete_profile"), data)
+
+        self.assertEqual(res.url, reverse("listings:list"))
+
+
+class DisplayNameTests(TestCase):
+    """User.display_name -- what's shown to OTHER members in bid history
+    and on a listing's "Seller: ..." line instead of a phone number."""
+
+    def test_first_name_and_last_initial(self):
+        user = User.objects.create(phone="+919000000030", first_name="Arjun", last_name="Rao")
+        self.assertEqual(user.display_name, "Arjun R.")
+
+    def test_first_name_only_has_no_trailing_initial(self):
+        user = User.objects.create(phone="+919000000031", first_name="Arjun", last_name="")
+        self.assertEqual(user.display_name, "Arjun")
+
+    def test_falls_back_to_a_generic_label_when_no_name_is_set(self):
+        """Covers an account that bypassed profile completion entirely
+        (e.g. one created directly via createsuperuser) -- must never fall
+        back to showing the phone number instead."""
+        user = User.objects.create(phone="+919000000032")
+        self.assertEqual(user.display_name, "Member")

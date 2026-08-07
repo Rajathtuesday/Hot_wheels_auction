@@ -16,6 +16,9 @@ class ListingAdmin(admin.ModelAdmin):
     readonly_fields = ("current_high_bid_amount", "current_high_bidder", "bid_count", "winner", "winning_bid_amount", "contact_released_at")
     inlines = [ListingPhotoInline]
     actions = ["approve_listings"]
+    # "seller" in list_display renders via User.__str__() (its phone) per
+    # row -- without this, one extra query per row on this page.
+    list_select_related = ("seller",)
 
     @admin.action(description="Approve selected listings (moves to live)")
     def approve_listings(self, request, queryset):

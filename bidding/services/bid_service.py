@@ -61,6 +61,15 @@ class BidderSuspended(BidRejected):
     enforcement point for bidding."""
 
 
+class ProfileIncomplete(BidRejected):
+    """Raised when the bidder hasn't finished accounts:complete_profile
+    (see accounts.models.User.has_complete_profile). This mirrors the
+    page-routing gate in core.middleware.ProfileCompletionMiddleware --
+    that middleware covers the human browsing UX, this covers a direct API
+    call or a stale session that skipped it, the same defense-in-depth
+    reasoning as BidderSuspended above."""
+
+
 class BidTooLow(BidRejected):
     """Raised when the bid doesn't beat the current highest bid (or the
     starting price, if there's no bid yet) by at least min_increment.
@@ -100,6 +109,9 @@ def place_bid(*, listing_id: int, bidder, amount: Decimal, ip_address: str = "")
     """
     if getattr(bidder, "standing", None) and bidder.standing.is_suspended:
         raise BidderSuspended("Your account is suspended and cannot place bids.")
+
+    if not bidder.has_complete_profile:
+        raise ProfileIncomplete("Please finish setting up your profile before bidding.")
 
     try:
         listing = Listing.objects.select_for_update().get(id=listing_id)

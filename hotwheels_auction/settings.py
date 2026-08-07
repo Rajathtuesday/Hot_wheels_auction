@@ -69,6 +69,7 @@ INSTALLED_APPS = [
     "listings",
     "bidding",
     "moderation",
+    "auditlog",
     # "payments" is Phase 2 -- not installed yet, deliberately, see the plan doc.
 ]
 
@@ -89,6 +90,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "core.middleware.ProfileCompletionMiddleware",
 ]
 
 ROOT_URLCONF = "hotwheels_auction.urls"
@@ -105,6 +107,7 @@ TEMPLATES = [
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
                 "core.context_processors.turnstile",
+                "core.context_processors.pending_review_count",
             ],
         },
     },
@@ -144,6 +147,21 @@ LANGUAGE_CODE = "en-us"
 TIME_ZONE = "Asia/Kolkata"
 USE_I18N = True
 USE_TZ = True
+
+# =====================================================
+# CACHE -- currently used for one thing: the approximate per-listing
+# "N people viewing this" counter (see listings.services.presence_service).
+# LocMemCache is per-process -- accurate with one dev server or one
+# gunicorn worker, but NOT shared across multiple worker processes in
+# production, so the count would undercount there. Swap this for a real
+# shared cache (Redis) before that number needs to be trustworthy at
+# production scale -- explicit here so "why is the viewer count wrong in
+# prod" has an obvious first place to look.
+# =====================================================
+
+CACHES = {
+    "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
+}
 
 # =====================================================
 # STATIC & MEDIA
@@ -205,10 +223,19 @@ LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
     "formatters": {"simple": {"format": "%(asctime)s %(levelname)s %(name)s %(message)s"}},
-    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "simple"}},
+    "handlers": {
+        "console": {"class": "logging.StreamHandler", "formatter": "simple"},
+        # Persists every hotwheels_auction.* log record to the database
+        # (auditlog.models.LogEntry) alongside printing it to console --
+        # console output disappears on restart, this survives and is
+        # browsable in admin. Deliberately NOT attached to "django.request"
+        # or root -- only this project's own app-level loggers, so this
+        # never risks looping on Django's own internal logging.
+        "database": {"class": "auditlog.logging_handler.DatabaseLogHandler"},
+    },
     "root": {"handlers": ["console"], "level": "WARNING"},
     "loggers": {
         "django.request": {"handlers": ["console"], "level": "ERROR", "propagate": False},
-        "hotwheels_auction": {"handlers": ["console"], "level": "INFO", "propagate": False},
+        "hotwheels_auction": {"handlers": ["console", "database"], "level": "INFO", "propagate": False},
     },
 }

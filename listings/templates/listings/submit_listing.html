@@ -1,9 +1,10 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}List a car{% endblock %}
 {% block content %}
 <h1>List a car for auction</h1>
-<p class="meta">Your listing will need admin approval before it goes live.</p>
-<form method="post" enctype="multipart/form-data">
+<p class="section-hint">Your listing needs admin approval before it goes live.</p>
+<form method="post" enctype="multipart/form-data" id="listing-form">
   {% csrf_token %}
   {{ form.non_field_errors }}
   {% for field in form.visible_fields %}
@@ -14,10 +15,20 @@
     </p>
   {% endfor %}
   {{ form.website }}
+
   <p>
-    <label for="photos">Photos</label>
-    <input type="file" id="photos" name="photos" accept="image/*" multiple>
+    <label>Photos <span class="req">*</span> <span class="section-hint" style="display:inline">at least one, so bidders can see the actual item</span></label>
+    <label class="upload-drop" for="photos">
+      Click to choose photos, or drag them here
+      <input type="file" id="photos" name="photos" accept="image/*" multiple>
+    </label>
+    <div class="photo-grid" id="photo-previews"></div>
   </p>
+
   <button type="submit">Submit for approval</button>
 </form>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/listing_form.js' %}"></script>
 {% endblock %}

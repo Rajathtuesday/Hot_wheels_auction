@@ -44,7 +44,11 @@ class Command(BaseCommand):
                     # Leave it alone, it'll be picked up on a later run.
                     continue
 
-                winning_bid = listing.bids.order_by("-amount").first()
+                # select_related("bidder") -- `listing.winner = winning_bid.bidder`
+                # below reads that FK; without this it's one more query per
+                # due listing on top of the lock/bids queries this loop
+                # already can't avoid (each listing needs its own lock+recheck).
+                winning_bid = listing.bids.select_related("bidder").order_by("-amount").first()
                 if winning_bid is None:
                     listing.status = "closed_unsold"
                     listing.save(update_fields=["status"])

@@ -1,11 +1,15 @@
 # accounts/views.py
+import logging
+
 from django.contrib.auth import login, logout
+from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
+from django.utils.http import url_has_allowed_host_and_scheme
 from django_ratelimit.decorators import ratelimit
 
 from core.services.turnstile_client import verify_turnstile
 from core.utils import get_client_ip
-from .forms import RequestOTPForm, VerifyOTPForm
+from .forms import CompleteProfileForm, RequestOTPForm, VerifyOTPForm
 from .services.otp_service import (
     OTPExpired,
     OTPInvalid,
@@ -15,6 +19,15 @@ from .services.otp_service import (
     verify_otp,
 )
 
+# Every rejection/success path in this file logs one line at INFO/WARNING
+# through this logger -- reaches the console via the "hotwheels_auction"
+# entry in settings.LOGGING (same pattern core.services.turnstile_client and
+# sms_client already use). The point: a rendered form error is invisible to
+# anyone reading server logs instead of the page -- these lines make "why
+# did this request fail" answerable from the terminal alone, not a guess
+# from an HTTP status code.
+logger = logging.getLogger("hotwheels_auction.accounts")
+
 
 # SMS sending costs real money per message -- this is the single highest-
 # value abuse target in the whole app, hence two independent rate limits
@@ -23,19 +36,26 @@ from .services.otp_service import (
 @ratelimit(key="ip", rate="10/h", block=True)
 @ratelimit(key="post:phone", rate="5/h", block=True)
 def request_otp_view(request):
+    """Step 1 of login/registration: collect a phone number, verify the
+    submitter isn't a bot (Turnstile), and send an OTP to it."""
     if request.method == "POST":
         form = RequestOTPForm(request.POST)
         if form.is_valid():
             token = form.cleaned_data["turnstile_token"]
+            phone = form.cleaned_data["phone"]
             if not verify_turnstile(token, get_client_ip(request)):
+                logger.warning("OTP request for %s rejected: Turnstile verification failed", phone)
                 form.add_error(None, "Verification failed, please try again.")
             else:
-                phone = form.cleaned_data["phone"]
                 try:
                     request_otp(phone, ip=get_client_ip(request))
+                    logger.info("OTP request for %s accepted, redirecting to verify", phone)
                     return redirect(f"/accounts/verify/?phone={phone}")
                 except OTPRequestThrottled as e:
+                    logger.warning("OTP request for %s throttled: %s", phone, e)
                     form.add_error(None, str(e))
+        else:
+            logger.warning("OTP request form failed validation: %s", form.errors.as_text())
     else:
         form = RequestOTPForm()
     return render(request, "accounts/request_otp.html", {"form": form})
@@ -44,6 +64,8 @@ def request_otp_view(request):
 @ratelimit(key="ip", rate="20/h", block=True)
 @ratelimit(key="post:phone", rate="10/h", block=True)
 def verify_otp_view(request):
+    """Step 2: check the code the member typed against the OTP sent in
+    request_otp_view, log them in on success."""
     phone = request.GET.get("phone", "")
     if request.method == "POST":
         form = VerifyOTPForm(request.POST)
@@ -51,12 +73,42 @@ def verify_otp_view(request):
             try:
                 user = verify_otp(form.cleaned_data["phone"], form.cleaned_data["code"])
                 login(request, user)
+                logger.info("OTP verified for %s, user logged in", user.phone)
                 return redirect("listings:list")
             except (OTPInvalid, OTPExpired, OTPTooManyAttempts) as e:
+                logger.warning("OTP verify for %s failed (%s): %s", form.cleaned_data["phone"], type(e).__name__, e)
                 form.add_error(None, str(e))
+        else:
+            logger.warning("OTP verify form failed validation: %s", form.errors.as_text())
     else:
         form = VerifyOTPForm(initial={"phone": phone})
     return render(request, "accounts/verify_otp.html", {"form": form, "phone": phone})
+
+
+@login_required
+def complete_profile_view(request):
+    """The "finish registering" page every new member is forced to via
+    core.middleware.ProfileCompletionMiddleware before they can use the
+    rest of the site. GET prefills whatever the user has already saved
+    (letting them fix a typo without retyping everything); POST validates
+    and saves, then returns them to wherever they were headed (`?next=`)
+    or the homepage."""
+    if request.method == "POST":
+        form = CompleteProfileForm(request.POST, instance=request.user)
+        if form.is_valid():
+            form.save()
+            logger.info("Profile completed for %s", request.user.phone)
+            next_url = request.POST.get("next") or request.GET.get("next")
+            if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+                return redirect(next_url)
+            return redirect("listings:list")
+        else:
+            logger.warning("Complete-profile form by %s failed validation: %s", request.user.phone, form.errors.as_text())
+    else:
+        form = CompleteProfileForm(instance=request.user)
+    return render(request, "accounts/complete_profile.html", {
+        "form": form, "next": request.GET.get("next", ""),
+    })
 
 
 def logout_view(request):

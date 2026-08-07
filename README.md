@@ -32,16 +32,34 @@ hotwheels_auction/        # Django project settings, root urls.py
 core/                     # cross-cutting utilities every other app can depend on
   utils.py                #   get_client_ip() -- real client IP behind a reverse proxy
   forms.py                #   HoneypotMixin -- anti-bot honeypot field for public forms
-  context_processors.py   #   makes TURNSTILE_SITE_KEY available in every template
+  middleware.py            #   ProfileCompletionMiddleware -- forces a logged-in member to
+                            #   finish their profile before using the rest of the site
+  context_processors.py   #   TURNSTILE_SITE_KEY + the staff "pending review" nav badge,
+                            #   available in every template without each view passing them
   services/
     turnstile_client.py   #   Cloudflare Turnstile verification, fails CLOSED on error
     sms_client.py          #   pluggable SMS sending, logs to console in DEBUG, needs a
                             #   real provider (MSG91/Twilio) wired in before public launch
+  management/commands/
+    seed_demo_data.py      #   re-runnable: 4 demo members + 5 listings spanning every
+                            #   status, for clicking through the running site by hand
 accounts/                 # identity: phone+OTP is the real login, not username/password
   services/otp_service.py #   request_otp() / verify_otp() -- registration and login are
                             #   the same path, there's no separate "sign up" step
+  views.py                 #   complete_profile_view -- a forced second step (name, email,
+                            #   city, address, pincode) for every member before they can
+                            #   bid or list, gated by core.middleware.ProfileCompletionMiddleware
 listings/                 # the cars up for auction
-  services/listing_service.py  # submit_listing()
+  services/
+    listing_service.py     #   submit_listing() / approve_listing() / reject_listing() /
+                            #   withdraw_listing() -- also where trusted-seller auto-approval
+                            #   and the minimum listing duration are enforced
+    photo_service.py       #   process_uploaded_photo() -- EVERY uploaded photo is decoded
+                            #   and re-encoded via Pillow before it's ever saved, never the
+                            #   original bytes; this is what actually blocks a malicious file
+                            #   masquerading as an image (see "Security" below)
+    presence_service.py    #   record_and_count_viewers() -- the approximate "N people
+                            #   viewing this" counter, piggybacked on the existing bid poll
   management/commands/
     close_expired_listings.py  # run every minute (cron), locks + determines the winner
 bidding/                  # the highest-frequency, most security-sensitive write path
@@ -50,10 +68,15 @@ bidding/                  # the highest-frequency, most security-sensitive write
   throttles.py             #   per-user AND per-IP rate limits on the bid endpoint
 moderation/                # member behavior reports (no refunds yet, nothing to refund
                             # until Phase 2, this just builds a reliability record)
+auditlog/                  # a persisted copy of everything the app's loggers emit --
+                            # console output disappears on restart, this survives in the
+                            # database and is browsable (read-only) at /admin/auditlog/
 static/css/theme.css       # THE one swappable styling layer -- every color/spacing/font
                             # choice lives here. When the client's real 2D design shows
                             # up, this file (and maybe template markup) is the only thing
                             # that should need to change, never the views/models/services.
+static/js/                 # listing_detail.js (countdown, photo lightbox, bid form) and
+                            # listing_form.js (multi-photo picker + thumbnail previews)
 templates/base.html        # the shared page shell every template extends
 DJANGO_APPS_AND_MODELS_PLAN.md  # the original design doc this was built from
 ```
@@ -70,20 +93,81 @@ serialize every bidder on a popular listing behind that network call's
 latency. `listings/management/commands/close_expired_listings.py` uses the
 identical lock for the same reason, from the other direction.
 
+Every public-facing listing/bid URL is keyed on `Listing.public_id` (a
+UUID), never the sequential integer `id` — see that field's docstring in
+`listings/models.py`. Internally (FKs, joins, `place_bid()`'s own
+`listing_id` parameter) everything still uses the plain integer id; the
+UUID only exists at the URL/API boundary, translated once per request,
+specifically so a listing's URL can't be walked/enumerated by guessing
+small integers.
+
+## Security, beyond auth
+
+- **Photo uploads are never trusted as images just because they claim to
+  be one.** `listings/services/photo_service.py::process_uploaded_photo()`
+  decodes every upload with Pillow and re-encodes a brand-new file from
+  the decoded pixels — this is what actually rejects a malicious file
+  disguised as a `.jpg` (including SVG, the classic image-based XSS
+  vector, which Pillow can't decode at all and so is rejected outright),
+  strips all EXIF/ICC metadata, and compresses/downscales the result
+  (capped at 1600px, quality 82, 8MB input limit). A listing's photos are
+  validated *before* the listing itself is ever written to the database —
+  see `listing_service.submit_listing()`'s docstring for why order matters
+  there.
+- **Phone numbers are never shown to other members outside one gated
+  place.** `listings.contact_reveal_view` is the only page that shows a
+  raw phone number to another member, and only to the winner/seller, only
+  after a listing closes. Everywhere else a member's identity needs to be
+  visible (bid history, the "Seller: ..." line) uses
+  `accounts.models.User.display_name` (first name + last initial)
+  instead.
+
 ## Running locally
 
 ```
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-copy .env.example .env      # fill in TURNSTILE_SITE_KEY / TURNSTILE_SECRET_KEY to test registration for real
+copy .env.example .env
 python manage.py migrate
+python manage.py seed_demo_data     # optional but recommended -- see below
 python manage.py runserver
 ```
 
-In `DEBUG` mode, OTP codes are logged to the console instead of actually
-sent by SMS (see `core/services/sms_client.py`), so the whole
-register → verify → log in flow is testable without a real SMS account.
+**`.env` gotchas that have already bitten this project once, don't repeat
+them:**
+- `DJANGO_SECRET_KEY` must be a real, stable value, not left blank. Left
+  blank, `settings.py` falls back to generating a fresh random one on
+  every process start — which means every time the dev server
+  auto-reloads (i.e. constantly, while editing), every existing session
+  cookie and CSRF token silently becomes invalid, and every POST starts
+  failing with a 403 that has nothing to do with the code you just
+  changed. Generate one with
+  `python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"`.
+- `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` need real values for
+  registration to actually complete locally — an empty site key means the
+  Turnstile widget never produces a token, so verification always fails.
+  Cloudflare publishes official dummy keys that always pass, made exactly
+  for this: site key `1x00000000000000000000AA`, secret key
+  `1x0000000000000000000000000000000AA`. Not a real Cloudflare site,
+  works on localhost, swap for the project's real keys before public
+  launch.
+
+In `DEBUG` mode, OTP codes are logged to the console (and persisted in
+`/admin/auditlog/logentry/`, see below) instead of actually sent by SMS
+(see `core/services/sms_client.py`), so the whole register → verify → log
+in flow is testable without a real SMS account.
+
+**`python manage.py seed_demo_data`** populates the database with 4 demo
+members (phones `+919000000101`–`104`) and 5 listings covering every
+status — one live with real bids, one closing in 90 seconds (to watch the
+countdown), one sitting in the approval queue, one closed & sold, one
+closed & unsold — plus an open moderation report. Safe to re-run any time,
+upserts rather than duplicating.
+
+**Logs**, beyond the console: `/admin/auditlog/logentry/` has a persisted,
+searchable, filterable copy of every `hotwheels_auction.*` log line —
+survives a server restart, which the console does not.
 
 ## Testing
 
@@ -91,23 +175,40 @@ register → verify → log in flow is testable without a real SMS account.
 python manage.py test
 ```
 
-19 tests as of this writing, including a real two-thread concurrency test
-proving the bid lock actually works, not just that the code reads correctly.
+90 tests as of this writing, including a real two-thread concurrency test
+proving the bid lock actually works (not just that the code reads
+correctly), and a suite in `listings/tests.py::PhotoServiceTests` that
+feeds `process_uploaded_photo()` an actual non-image file, an actual SVG,
+and an actual oversized file to prove the security checks reject them,
+not just that they're present in the code.
 
 ## What's built vs. what's still ahead
 
-**Built (MVP):** phone+OTP registration/login, listings (member submission +
-admin approval, admin direct-upload), the full bidding engine (locking,
-anti-sniping, shill-bid prevention, live-updating current bid via htmx
-polling), the daily close job, contact reveal after a listing closes,
-member reporting, Turnstile + dual rate limiting on the bid endpoint,
-honeypot fields, a swappable theme layer.
+**Built (MVP):** phone+OTP login with a mandatory second registration step
+(name, email, city, address, pincode — gated centrally by
+`core.middleware.ProfileCompletionMiddleware`, enforced again independently
+in the bid/listing services as defense-in-depth); listings (member
+submission with multi-photo upload + client-side previews, sanitized and
+compressed server-side, trusted-seller auto-approval after a clean track
+record, a staff review queue with approve/reject-with-reason, admin
+bulk-approve as an alternative); seller self-withdraw within an hour of
+posting as long as nobody's bid yet; a minimum 3-hour listing duration; the
+full bidding engine (locking, anti-sniping, shill-bid prevention, a live
+JS countdown, live-updating current bid *and* bid history via htmx
+polling, an approximate "N people viewing" counter); the close job;
+contact reveal after a listing closes (member identity elsewhere shown as
+a display name, never a phone number); member reporting with
+warn/suspend; Turnstile + dual rate limiting on the bid endpoint; honeypot
+fields; hashed (UUID) public URLs; a persisted, admin-browsable log of
+every significant event; a swappable theme layer.
 
-**Not built yet, deliberately Phase 2:** all Razorpay/payments (registration
-fee, escrow, payouts, disputes tied to a payout hold), Google OAuth as a
-secondary login (scaffolded as a UI stub only, needs real Google credentials
-to function), a real SMS provider (currently console-only in DEBUG), file
-storage on R2/S3 instead of local disk for `ListingPhoto`.
+**Not built yet, deliberately Phase 2:** all Razorpay/payments
+(registration fee, escrow, payouts, disputes tied to a payout hold),
+Google OAuth as a secondary login (scaffolded as a UI stub only, needs
+real Google credentials to function), a real SMS provider (currently
+console-only in DEBUG), file storage on R2/S3 instead of local disk for
+`ListingPhoto`, a shared cache (Redis) so the viewer-presence counter and
+rate limiting stay accurate across more than one server process.
 
 See `DJANGO_APPS_AND_MODELS_PLAN.md` for the full Phase 2 design, already
 written, not yet built.

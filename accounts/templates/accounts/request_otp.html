@@ -2,12 +2,15 @@
 {% block title %}Log in{% endblock %}
 {% block content %}
 <h1>Log in with your phone</h1>
+<p class="section-hint">New here? The same form registers you -- we'll ask for a few more details once you're verified.</p>
+<div class="card">
 <form method="post">
   {% csrf_token %}
   {{ form.non_field_errors }}
   <p>
     <label for="{{ form.phone.id_for_label }}">Phone number</label>
     {{ form.phone }}
+    <span class="section-hint">{{ form.phone.help_text }}</span>
     {{ form.phone.errors }}
   </p>
   {{ form.website }}
@@ -15,6 +18,7 @@
   <div class="cf-turnstile" data-sitekey="{{ TURNSTILE_SITE_KEY }}" data-callback="onTurnstile"></div>
   <button type="submit">Send code</button>
 </form>
+</div>
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 <script>
   function onTurnstile(token) { document.getElementById('turnstile_token').value = token; }
