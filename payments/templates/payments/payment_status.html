@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Payment status{% endblock %}
+{% block content %}
+<h1>{{ payment.listing.title }} <span class="status-badge status-{{ payment.status }}">{{ payment.get_status_display }}</span></h1>
+
+<div class="card">
+  {% if is_buyer %}
+    <p class="meta">Amount</p>
+    <p><strong>&#8377;{% widthratio payment.amount_paise 100 1 %}</strong></p>
+  {% else %}
+    <p class="meta">Sale amount &middot; commission &middot; processing fee &middot; your payout</p>
+    <p>
+      &#8377;{% widthratio payment.amount_paise 100 1 %}
+      &middot; &#8377;{% widthratio payment.commission_paise 100 1 %}
+      &middot; &#8377;{% widthratio payment.processing_fee_paise 100 1 %}
+      &middot; <strong>&#8377;{% widthratio payment.payout_amount_paise 100 1 %}</strong>
+    </p>
+  {% endif %}
+</div>
+
+{% if is_buyer %}
+  {% if payment.status == "payment_pending" %}
+    {% if payment.payment_link_url %}
+      <p><a href="{{ payment.payment_link_url }}" target="_blank" rel="noopener">Pay now &rarr;</a></p>
+    {% else %}
+      <p class="meta">Your payment link is being generated — check back shortly, or watch for an SMS from Razorpay.</p>
+    {% endif %}
+    <p class="section-hint">Pay before {{ payment.payment_window_expires_at|date:"M d, g:i A" }} or this win offers to the next-highest bidder.</p>
+  {% elif payment.status == "paid_held" %}
+    <p>Payment received and held securely until release to the seller.</p>
+    {% if not has_dispute %}
+      <p><a href="{% url 'payments:raise_dispute' payment.public_id %}">Report a problem with this order</a></p>
+    {% else %}
+      <p class="meta">A report has already been submitted for this payment and is awaiting review.</p>
+    {% endif %}
+  {% elif payment.status == "released" %}
+    <p>Payment complete — released to the seller on {{ payment.released_at|date:"M d, g:i A" }}.</p>
+  {% elif payment.status == "refunded" %}
+    <p>This payment was refunded.</p>
+  {% elif payment.status == "expired" %}
+    <p>The payment window closed before this was paid. This win has been offered to the next bidder.</p>
+  {% endif %}
+{% else %}
+  {% if payment.status == "paid_held" %}
+    {% if not linked_account %}
+      <p><a href="{% url 'payments:payout_setup' %}">Set up your payout details &rarr;</a> to receive this money once it's released.</p>
+    {% elif linked_account.status != "activated" %}
+      <p class="meta">Your payout account is still <span class="status-badge status-{{ linked_account.status }}">{{ linked_account.get_status_display }}</span> with Razorpay.</p>
+    {% else %}
+      <p>Payout scheduled for {{ payment.auto_release_at|date:"M d, g:i A" }}.</p>
+    {% endif %}
+    {% if not has_dispute %}
+      <p><a href="{% url 'payments:raise_dispute' payment.public_id %}">Report a problem with this order</a></p>
+    {% else %}
+      <p class="meta">A report has already been submitted for this payment and is awaiting review.</p>
+    {% endif %}
+  {% elif payment.status == "released" %}
+    <p>Paid out on {{ payment.released_at|date:"M d, g:i A" }}.</p>
+  {% elif payment.status == "payment_pending" %}
+    <p class="meta">Waiting for the buyer to pay.</p>
+  {% elif payment.status == "expired" %}
+    <p class="meta">The buyer didn't pay in time — this win was offered to the next bidder.</p>
+  {% endif %}
+{% endif %}
+{% endblock %}

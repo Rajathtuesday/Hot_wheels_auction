@@ -71,21 +71,29 @@ bidding/                  # the highest-frequency, most security-sensitive write
   throttles.py             #   per-user AND per-IP rate limits on the bid endpoint
 payments/                 # Phase 2: Razorpay escrow -- Payment/Dispute/PlatformFeeConfig/
                             # RazorpayLinkedAccount models, webhook endpoint, scheduled
-                            # expire/release jobs. See TESTING_PHASE2_PAYMENTS.md.
+                            # expire/release jobs, seller payout KYC, buyer/seller-facing
+                            # payment status + dispute UI. See TESTING_PHASE2_PAYMENTS.md.
+  forms.py                 #   SellerPayoutForm (plain Form, never a ModelForm -- PAN/
+                            #   bank fields must never be able to land on a model field)
+                            #   and DisputeForm
   services/
     razorpay_client.py     #   raw `requests` + HTTP Basic Auth, no SDK -- one function
                             #   per Razorpay API call actually used
     payment_service.py     #   start_payment_for_listing() / confirm_payment() /
-                            #   expire_if_due() / release_if_due() / raise_dispute() --
-                            #   the orchestration layer, same views/services split as
+                            #   expire_if_due() / release_if_due() / raise_dispute() /
+                            #   create_seller_payout_account() / update_linked_account_status()
+                            #   -- the orchestration layer, same views/services split as
                             #   every other app
   views.py                 #   razorpay_webhook_view -- HMAC-verified (fail-closed),
-                            #   the ONLY unauthenticated write path in this project
+                            #   the ONLY unauthenticated write path in this project;
+                            #   seller_payout_setup_view, payment_status_view,
+                            #   raise_dispute_view -- all login_required
   management/commands/
     expire_unpaid_wins.py      # run every minute (cron) -- unpaid win past 48h cascades
                                 # to the next bidder or closes the listing unsold
     release_pending_payouts.py # run every minute (cron) -- paid_held past the
-                                # auto-release window, no open Dispute, pays the seller
+                                # auto-release window, no open Dispute, an activated
+                                # payout account, pays the seller
 moderation/                # member behavior reports (report -> warn/suspend; not
                             # wired to a Dispute automatically, admin judgment either way)
 auditlog/                  # a persisted copy of everything the app's loggers emit --
@@ -205,14 +213,15 @@ survives a server restart, which the console does not.
 python manage.py test
 ```
 
-173 tests as of this writing, including a real two-thread concurrency test
+195 tests as of this writing, including a real two-thread concurrency test
 proving the bid lock actually works (not just that the code reads
 correctly), a suite in `listings/tests.py::PhotoServiceTests` that feeds
 `process_uploaded_photo()` an actual non-image file, an actual SVG, and an
 actual oversized file to prove the security checks reject them, not just
-that they're present in the code, and `payments/tests.py` (24 tests)
-covering the whole escrow lifecycle with real HMAC-signed webhook requests
-against `override_settings`, not just mocked assertions. See
+that they're present in the code, and `payments/tests.py` (46 tests)
+covering the whole escrow lifecycle plus the payout-KYC, payment-status,
+and dispute views, with real HMAC-signed webhook requests against
+`override_settings`, not just mocked assertions. See
 `TESTING_PHASE2_PAYMENTS.md` for how to also run a live signed webhook
 against your real running dev server (via ngrok), not just the automated
 suite, plus where to look (ngrok's inspector, Razorpay's own webhook logs,
@@ -247,38 +256,47 @@ admin-browsable log of every significant event; a swappable theme layer.
 
 **Built (Phase 2 — Razorpay escrow payments):** a `Payment` created the
 moment a listing closes sold, with a Razorpay Payment Link sent straight to
-the buyer; a signature-verified webhook (`payment.captured`/`payment.failed`)
-that's the *only* place `contact_released_at` gets set for a real sale —
-buyer and seller can no longer see each other's contact info until money is
-actually confirmed held, closing the "just settle directly and skip
-payment" gap that existed if contact released at close; an unpaid win past
-its 48h window automatically cascades to the next-highest bidder or closes
-the listing unsold; a `paid_held` payment past its auto-release window with
-no open `Dispute` automatically releases to the seller; both of those
+the buyer; a signature-verified webhook (`payment.captured`/`payment.failed`/
+`account.*`) that's the *only* place `contact_released_at` gets set for a
+real sale — buyer and seller can no longer see each other's contact info
+until money is actually confirmed held, closing the "just settle directly
+and skip payment" gap that existed if contact released at close; an unpaid
+win past its 48h window automatically cascades to the next-highest bidder
+or closes the listing unsold; a `paid_held` payment past its auto-release
+window with no open `Dispute`, and whose seller has an **activated**
+payout account, automatically releases to the seller; both of those
 scheduled paths are self-healing the same way the listing close job is
-(bulk cron command + lazy capped fallback). Tested end-to-end including a
-real signed webhook through a live ngrok tunnel, not just mocks — see
+(bulk cron command + lazy capped fallback). A seller payout-KYC form
+(`payments:payout_setup`) collects PAN + bank details and submits them
+straight to Razorpay Route (`create_linked_account` + the settlement
+product-configuration call) — never stored locally, only Razorpay's own
+account id comes back; `account.*` webhook events keep that account's
+status current, and `release_if_due()` only ever pays out to one Razorpay
+has actually finished reviewing (`status == "activated"`), not just one
+that merely exists. A buyer/seller payment-status page
+(`payments:status`, linked from the listing detail page) shows the pay-now
+link, escrow/payout status, and amount breakdown, role-aware for whichever
+party is looking. Either party can raise one `Dispute` per payment while
+it's held (`payments:raise_dispute`), which immediately pauses the
+auto-release clock. Tested end-to-end including a real signed webhook
+through a live ngrok tunnel, not just mocks — see
 `TESTING_PHASE2_PAYMENTS.md`.
 
-**Not built yet — the actual blocker before Phase 2 can run with real
-money:** there is no seller payout-KYC flow yet (collecting PAN/bank
-details and calling Razorpay's `create_linked_account`), so
-`RazorpayLinkedAccount` never gets created for a seller.
-`release_if_due()` correctly detects this, logs it, and leaves the
-`Payment` safely `paid_held` rather than crashing or losing money — but
-until that flow is built, every real sale's payout sits stuck at that
-step indefinitely. Also not built: an in-app "you won, here's your
-payment status" page (`Payment.public_id` exists for this, no view uses
-it yet — buyers currently rely entirely on Razorpay's own SMS to the
-payment link); a UI for buyer/seller to raise a `Dispute`
-(`raise_dispute()` exists as a service function, nothing calls it yet);
-handling for the `account.*`/`fund_account.validation.*` webhook events
-(currently logged, not acted on — arrives with the KYC flow). Also still
-deferred, unrelated to payments: Google OAuth as a secondary login
-(scaffolded as a UI stub only), a real SMS provider (currently
-console-only in DEBUG), file storage on R2/S3 instead of local disk for
-`ListingPhoto`, a shared cache (Redis) so the viewer-presence counter and
-rate limiting stay accurate across more than one server process.
+**Not built yet:** admin resolution of a raised `Dispute` (refund to buyer
+vs. release to seller) — needs a Razorpay refund API call that doesn't
+exist yet in `razorpay_client.py`; a raised dispute is visible in Django
+admin today but needs manual handling. Handling for
+`fund_account.validation.*` webhook events (bank penny-drop verification) —
+`account.*` status tracking already answers "is this seller's KYC good
+enough to pay," which was the more pressing question. A dedicated "my
+wins" list page (the payment-status page is reachable from the relevant
+listing's own page, which covers the actual need; a list view is a
+nice-to-have, not a gap). Also still deferred, unrelated to payments:
+Google OAuth as a secondary login (scaffolded as a UI stub only), a real
+SMS provider (currently console-only in DEBUG), file storage on R2/S3
+instead of local disk for `ListingPhoto`, a shared cache (Redis) so the
+viewer-presence counter and rate limiting stay accurate across more than
+one server process.
 
 See `DJANGO_APPS_AND_MODELS_PLAN.md` for the original Phase 2 design and
 `TESTING_PHASE2_PAYMENTS.md` for how to test any of the above yourself.

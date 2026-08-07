@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Set up payout{% endblock %}
+{% block content %}
+<h1>Set up your payout details</h1>
+
+{% if existing_account %}
+  <div class="card">
+    <p class="meta">Status: <span class="status-badge status-{{ existing_account.status }}">{{ existing_account.get_status_display }}</span></p>
+    {% if existing_account.status == "created" or existing_account.status == "under_review" %}
+      <p>Razorpay is reviewing what you submitted. This can take a little while — nothing else to do here.</p>
+    {% elif existing_account.status == "activated" %}
+      <p>You're all set. Any payment held in escrow for something you sold will release to this account automatically once its hold period ends.</p>
+    {% elif existing_account.status == "needs_clarification" %}
+      <p>Razorpay needs more information before they can activate this account. Contact support with your registered phone number.</p>
+    {% elif existing_account.status == "rejected" %}
+      <p>Razorpay wasn't able to verify these details. Contact support with your registered phone number.</p>
+    {% endif %}
+  </div>
+{% else %}
+  <p class="section-hint">These details go straight to Razorpay and are never stored on our own servers — we only keep the account reference Razorpay gives back, never your PAN or bank account number.</p>
+  <div class="card">
+    <form method="post">
+      {% csrf_token %}
+      {{ form.non_field_errors }}
+      {% for field in form.visible_fields %}
+        <p>
+          <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+          {{ field }}
+          {{ field.errors }}
+        </p>
+      {% endfor %}
+      <button type="submit">Submit payout details</button>
+    </form>
+  </div>
+{% endif %}
+{% endblock %}

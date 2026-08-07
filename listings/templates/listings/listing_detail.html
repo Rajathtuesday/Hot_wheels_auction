@@ -70,6 +70,9 @@
   {% endif %}
 {% else %}
   <p class="meta">This auction is {{ listing.get_status_display|lower }}.</p>
+  {% if payment %}
+    <p><a href="{% url 'payments:status' payment.public_id %}">View payment status</a></p>
+  {% endif %}
   {% if can_view_contact %}
     <p><a href="{% url 'listings:contact_reveal' listing.public_id %}">View contact details</a></p>
   {% endif %}

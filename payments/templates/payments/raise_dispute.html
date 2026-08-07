@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Report a problem{% endblock %}
+{% block content %}
+<h1>Report a problem — {{ payment.listing.title }}</h1>
+<p class="section-hint">This pauses the payout release until an admin reviews it.</p>
+<div class="card">
+  <form method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    {% for field in form.visible_fields %}
+      <p>
+        <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+        {{ field }}
+        {{ field.errors }}
+      </p>
+    {% endfor %}
+    <button type="submit">Submit report</button>
+  </form>
+</div>
+{% endblock %}

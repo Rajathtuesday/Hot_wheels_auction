@@ -120,6 +120,17 @@ def _close_if_due_then_refetch(listing):
     return listing
 
 
+def _current_payment_for(listing, user):
+    """The Payment a buyer/seller would actually want to look at for this listing --
+    the most recent one, since an expired-then-cascaded win produces a new Payment row
+    per listing (see payment_service.expire_if_due). Only queried for a closed_sold
+    listing, and only when the viewer is actually a party to it -- one extra query in
+    that specific case, zero otherwise."""
+    if listing.status != "closed_sold" or not user.is_authenticated or user.id not in (listing.seller_id, listing.winner_id):
+        return None
+    return listing.payments.order_by("-created_at").first()
+
+
 def listing_detail_view(request, public_id):
     # select_related("seller") folds the listing.seller.phone lookup the
     # template does into the same query as the listing itself, instead of
@@ -132,12 +143,14 @@ def listing_detail_view(request, public_id):
         and request.user.is_authenticated
         and request.user.id in (listing.seller_id, listing.winner_id)
     )
+    payment = _current_payment_for(listing, request.user)
     # Counts as a "view" the same as every subsequent htmx poll does (see
     # listing_current_bid_partial) -- without this, the count would be
     # missing/stale on first load until the first poll fires 7s later.
     active_viewers = record_and_count_viewers(listing_id=listing.id, viewer_key=_viewer_key(request))
     return render(request, "listings/listing_detail.html", {
-        "listing": listing, "bids": bids, "can_view_contact": can_view_contact, "active_viewers": active_viewers,
+        "listing": listing, "bids": bids, "can_view_contact": can_view_contact,
+        "active_viewers": active_viewers, "payment": payment,
     })
 
 
@@ -361,4 +374,5 @@ def contact_reveal_view(request, public_id):
     if request.user.id not in (listing.seller_id, listing.winner_id):
         return render(request, "listings/contact_forbidden.html", status=403)
     counterpart = listing.seller if request.user.id == listing.winner_id else listing.winner
-    return render(request, "listings/contact_reveal.html", {"listing": listing, "counterpart": counterpart})
+    payment = _current_payment_for(listing, request.user)
+    return render(request, "listings/contact_reveal.html", {"listing": listing, "counterpart": counterpart, "payment": payment})

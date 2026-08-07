@@ -227,7 +227,9 @@ re-paste it in both places rather than guessing.
 ## 6. What "Phase 2 complete" does and doesn't mean right now
 
 Tested and working end-to-end (all of section 1-3 above pass, including a
-live non-mocked webhook through a real ngrok tunnel):
+live non-mocked webhook through a real ngrok tunnel, plus the additions
+below verified through Django's real test client — real templates, real
+URL routing, real permission checks, 46 payments tests total):
 
 - Payment created + Razorpay payment link requested the moment a listing
   closes sold
@@ -238,14 +240,28 @@ live non-mocked webhook through a real ngrok tunnel):
 - `payment.failed` → tracked, doesn't fake success
 - Unpaid win past the 48h window → cascades to the next-highest bidder, or
   closes unsold
-- `paid_held` past the auto-release window with no open Dispute → releases
-  to the seller
+- `paid_held` past the auto-release window, no open Dispute, and the
+  seller's Razorpay Route account actually `activated` → releases to the
+  seller. (`release_if_due` used to only check that a `RazorpayLinkedAccount`
+  *existed* — fixed to also check Razorpay has finished reviewing it, so a
+  payout is never attempted against an account still under review.)
+- Seller payout KYC (`/payments/payout/setup/`) — PAN + bank details go
+  straight to Razorpay's Route API (`create_linked_account` then a
+  settlement product-configuration call) and are never written to any
+  model field; only Razorpay's own account id comes back and gets stored.
+  `account.*` webhook events keep that account's status current.
+- Buyer/seller payment-status page (`/payments/<public_id>/`, linked from
+  the listing detail page once sold) — role-aware: buyer sees the pay-now
+  link and escrow status, seller sees the payout-setup prompt or payout
+  status, whichever applies.
+- Dispute reporting (`/payments/<public_id>/dispute/`) — either party can
+  raise one `Dispute` per payment while it's `paid_held`, which immediately
+  pauses `auto_release_at`.
 
-**Not yet built — money can currently go in but cannot come out**: there is
-no seller payout-KYC flow (`RazorpayLinkedAccount` creation). `release_if_due`
-correctly detects a missing linked account, logs it, and leaves the Payment
-safely `paid_held` rather than crashing or losing the money — but until that
-flow exists, every real sale's payout will sit stuck at that step forever.
-This is the actual blocker before Phase 2 can go live with real money, not
-a nice-to-have. See `README.md`'s "What's built vs. what's still ahead" for
-the full list.
+**Not yet built**: admin resolution of a raised `Dispute` (deciding refund
+vs. release) — needs a Razorpay refund API call that doesn't exist yet;
+today a raised dispute is visible in Django admin and needs manual
+handling. `fund_account.validation.*` webhook handling (bank penny-drop
+verification) — `account.*` status tracking already covers "is this
+seller's KYC good enough to pay." See `README.md`'s "What's built vs.
+what's still ahead" for the full, current list.

@@ -23,7 +23,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from listings.models import Listing
-from .razorpay_client import create_payment_link, create_transfer
+from .razorpay_client import configure_route_settlement, create_linked_account, create_payment_link, create_transfer
 from ..models import Dispute, Payment, PlatformFeeConfig, RazorpayLinkedAccount
 
 logger = logging.getLogger("hotwheels_auction.payments")
@@ -44,6 +44,30 @@ AUTO_RELEASE_WINDOW = timedelta(days=6)
 # backlog serially.
 LAZY_BATCH_LIMIT = 20
 
+# release_if_due() only proceeds against a RazorpayLinkedAccount Razorpay has actually
+# finished reviewing -- "created" or "under_review" mean the account exists but isn't
+# necessarily ready to receive a transfer yet.
+READY_LINKED_ACCOUNT_STATUSES = {"activated"}
+
+# account.* webhook events -> RazorpayLinkedAccount.status. Unmapped account.* events
+# (there may be others Razorpay sends) are just logged, not silently dropped -- see
+# razorpay_webhook_view.
+ACCOUNT_EVENT_TO_STATUS = {
+    "account.activated": "activated",
+    "account.instantly_activated": "activated",
+    "account.activated_kyc_pending": "under_review",
+    "account.under_review": "under_review",
+    "account.needs_clarification": "needs_clarification",
+    "account.rejected": "rejected",
+}
+
+
+class PayoutSetupError(Exception):
+    """Raised by create_seller_payout_account() -- a user-safe message a view can show
+    directly in a form error, never the raw Razorpay/requests exception (which could
+    leak details irrelevant to the seller, or in the worst case an API response
+    containing account internals)."""
+
 
 def to_paise(rupees: Decimal) -> int:
     """Converts a Decimal rupee amount to an integer paise amount --
@@ -54,6 +78,65 @@ def to_paise(rupees: Decimal) -> int:
     on which digit happens to be even.
     """
     return int((rupees * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def create_seller_payout_account(
+    *, user, legal_business_name: str, pan: str, bank_account_number: str, bank_ifsc: str, beneficiary_name: str,
+) -> RazorpayLinkedAccount:
+    """Submit a seller's payout details to Razorpay Route and create the local
+    RazorpayLinkedAccount pointer -- called from seller_payout_setup_view once a
+    SellerPayoutForm validates.
+
+    PAN/bank_account_number/bank_ifsc/beneficiary_name are never written to any model
+    field here or anywhere else -- they exist in this function's arguments for one
+    request, get forwarded straight to Razorpay, and only Razorpay's own opaque account
+    id comes back to persist. Same pass-through-only rule this project already applies
+    everywhere real financial identity documents are involved.
+
+    One submission per seller: raises PayoutSetupError up front if a RazorpayLinkedAccount
+    already exists for this user (the OneToOneField would reject a second row anyway --
+    checking first gives a clean error instead of an IntegrityError). If either Razorpay
+    call fails, no local row is created at all -- a half-onboarded account with no local
+    record to retry from would be worse than just asking the seller to submit again.
+    """
+    if hasattr(user, "razorpay_linked_account"):
+        raise PayoutSetupError("Payout details have already been submitted for this account.")
+
+    try:
+        account = create_linked_account(
+            legal_business_name=legal_business_name,
+            contact_name=user.get_full_name() or user.display_name,
+            email=user.email,
+            phone=user.phone,
+            pan=pan,
+        )
+        configure_route_settlement(
+            account_id=account["id"],
+            account_number=bank_account_number,
+            ifsc=bank_ifsc,
+            beneficiary_name=beneficiary_name,
+        )
+    except Exception as e:
+        # Never log the PAN/bank values themselves -- only that this seller's
+        # submission failed, and why Razorpay's API said so.
+        logger.error("Razorpay linked account setup failed for %s: %s", user.phone, e)
+        raise PayoutSetupError(
+            "We couldn't submit your payout details to Razorpay right now. Please try again in a few minutes."
+        ) from e
+
+    linked_account = RazorpayLinkedAccount.objects.create(user=user, razorpay_account_id=account["id"], status="created")
+    logger.info("Razorpay linked account %s created for seller %s", account["id"], user.phone)
+    return linked_account
+
+
+def update_linked_account_status(*, razorpay_account_id: str, status: str) -> None:
+    """Called from the webhook handler on any account.* event mapped in
+    ACCOUNT_EVENT_TO_STATUS. Silently no-ops (logs a warning) if the account id doesn't
+    match any RazorpayLinkedAccount -- the same "unknown/replayed webhook" tolerance
+    confirm_payment() and mark_payment_failed() already use."""
+    updated = RazorpayLinkedAccount.objects.filter(razorpay_account_id=razorpay_account_id).update(status=status)
+    if not updated:
+        logger.warning("account status webhook for %s matched no RazorpayLinkedAccount.", razorpay_account_id)
 
 
 def start_payment_for_listing(listing) -> Payment:
@@ -102,7 +185,8 @@ def start_payment_for_listing(listing) -> Payment:
         # below fill in razorpay_order_id/payment_id for real once the
         # webhook reports them.
         payment.razorpay_order_id = link.get("id")
-        payment.save(update_fields=["razorpay_order_id"])
+        payment.payment_link_url = link.get("short_url", "")
+        payment.save(update_fields=["razorpay_order_id", "payment_link_url"])
         logger.info("Payment link created for listing %s: %s", listing.id, link.get("short_url"))
     except Exception as e:
         # A failed API call must never crash the close job that's calling
@@ -237,6 +321,14 @@ def release_if_due(*, payment_id: int) -> bool:
                 "Payment %s is due for release but seller %s has no RazorpayLinkedAccount yet -- "
                 "leaving it held. Needs a seller payout-KYC flow before this can proceed.",
                 payment.id, payment.seller.phone,
+            )
+            return False
+
+        if linked_account.status not in READY_LINKED_ACCOUNT_STATUSES:
+            logger.warning(
+                "Payment %s is due for release but seller %s's linked account is still '%s' -- "
+                "leaving it held until Razorpay finishes reviewing it.",
+                payment.id, payment.seller.phone, linked_account.status,
             )
             return False
 

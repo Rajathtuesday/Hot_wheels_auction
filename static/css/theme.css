@@ -62,6 +62,16 @@ h2 { font-size: 1.1rem; margin: var(--sp-5) 0 var(--sp-2); }
 .status-badge.status-closed_unsold { background: var(--surface-2); color: var(--muted); }
 .status-badge.status-cancelled { background: var(--danger-bg); color: var(--danger); }
 .status-badge.status-draft { background: var(--surface-2); color: var(--muted); }
+.status-badge.status-payment_pending { background: var(--surface-2); color: var(--muted); }
+.status-badge.status-paid_held { background: var(--success-bg); color: var(--success); }
+.status-badge.status-released { background: var(--success-bg); color: var(--success); }
+.status-badge.status-refunded { background: var(--surface-2); color: var(--muted); }
+.status-badge.status-expired { background: var(--danger-bg); color: var(--danger); }
+.status-badge.status-created,
+.status-badge.status-under_review { background: var(--surface-2); color: var(--muted); }
+.status-badge.status-activated { background: var(--success-bg); color: var(--success); }
+.status-badge.status-needs_clarification,
+.status-badge.status-rejected { background: var(--danger-bg); color: var(--danger); }
 
 form p { margin: 0 0 var(--sp-3); }
 label { display: block; font-size: .85rem; color: var(--muted); margin-bottom: 3px; }

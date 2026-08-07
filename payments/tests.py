@@ -13,15 +13,19 @@ from django.utils import timezone
 from accounts.models import MemberStanding, User
 from bidding.models import Bid
 from listings.models import Listing
+from .forms import SellerPayoutForm
 from .models import Dispute, Payment, PlatformFeeConfig, RazorpayLinkedAccount
 from .services.payment_service import (
+    PayoutSetupError,
     confirm_payment,
+    create_seller_payout_account,
     expire_if_due,
     mark_payment_failed,
     raise_dispute,
     release_if_due,
     start_payment_for_listing,
     to_paise,
+    update_linked_account_status,
 )
 
 
@@ -295,6 +299,233 @@ class ReleaseIfDueTests(TestCase):
 
         self.assertFalse(release_if_due(payment_id=self.payment.id))
 
+    def test_does_nothing_while_the_linked_account_is_still_under_review(self):
+        """A RazorpayLinkedAccount existing isn't enough -- Razorpay has to have
+        actually finished reviewing it. This is the release_if_due bug this
+        session's plan explicitly called out and fixed."""
+        RazorpayLinkedAccount.objects.create(user=self.seller, razorpay_account_id="acc_test", status="under_review")
+
+        result = release_if_due(payment_id=self.payment.id)
+
+        self.assertFalse(result)
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.status, "paid_held")
+
+
+class CreateSellerPayoutAccountTests(TestCase):
+    def setUp(self):
+        self.seller = _complete_profile(User.objects.create(phone="+919000000216"))
+        MemberStanding.objects.create(user=self.seller)
+
+    def test_creates_a_linked_account_on_success(self):
+        with patch("payments.services.payment_service.create_linked_account", return_value={"id": "acc_new"}), \
+             patch("payments.services.payment_service.configure_route_settlement", return_value={}):
+            account = create_seller_payout_account(
+                user=self.seller, legal_business_name="Test Seller", pan="ABCDE1234F",
+                bank_account_number="1234567890", bank_ifsc="HDFC0001234", beneficiary_name="Test Seller",
+            )
+
+        self.assertEqual(account.razorpay_account_id, "acc_new")
+        self.assertEqual(account.status, "created")
+        self.assertEqual(RazorpayLinkedAccount.objects.filter(user=self.seller).count(), 1)
+
+    def test_blocks_a_second_submission(self):
+        RazorpayLinkedAccount.objects.create(user=self.seller, razorpay_account_id="acc_existing", status="created")
+
+        with self.assertRaises(PayoutSetupError):
+            create_seller_payout_account(
+                user=self.seller, legal_business_name="Test Seller", pan="ABCDE1234F",
+                bank_account_number="1234567890", bank_ifsc="HDFC0001234", beneficiary_name="Test Seller",
+            )
+
+    def test_a_razorpay_failure_creates_no_local_row(self):
+        with patch("payments.services.payment_service.create_linked_account", side_effect=Exception("network error")):
+            with self.assertRaises(PayoutSetupError):
+                create_seller_payout_account(
+                    user=self.seller, legal_business_name="Test Seller", pan="ABCDE1234F",
+                    bank_account_number="1234567890", bank_ifsc="HDFC0001234", beneficiary_name="Test Seller",
+                )
+
+        self.assertFalse(RazorpayLinkedAccount.objects.filter(user=self.seller).exists())
+
+    def test_a_settlement_configuration_failure_creates_no_local_row(self):
+        """The account.create call can succeed while the follow-up product
+        configuration call fails -- must not leave an orphaned local row
+        pointing at an account with no settlement details."""
+        with patch("payments.services.payment_service.create_linked_account", return_value={"id": "acc_new"}), \
+             patch("payments.services.payment_service.configure_route_settlement", side_effect=Exception("bad ifsc")):
+            with self.assertRaises(PayoutSetupError):
+                create_seller_payout_account(
+                    user=self.seller, legal_business_name="Test Seller", pan="ABCDE1234F",
+                    bank_account_number="1234567890", bank_ifsc="HDFC0001234", beneficiary_name="Test Seller",
+                )
+
+        self.assertFalse(RazorpayLinkedAccount.objects.filter(user=self.seller).exists())
+
+
+class SellerPayoutFormTests(TestCase):
+    def _data(self, **overrides):
+        data = {
+            "legal_business_name": "Test Seller", "pan": "ABCDE1234F",
+            "bank_account_number": "1234567890", "bank_ifsc": "HDFC0001234",
+            "beneficiary_name": "Test Seller",
+        }
+        data.update(overrides)
+        return data
+
+    def test_valid_data_passes(self):
+        form = SellerPayoutForm(self._data())
+        self.assertTrue(form.is_valid())
+
+    def test_malformed_pan_is_rejected(self):
+        form = SellerPayoutForm(self._data(pan="not-a-pan"))
+        self.assertFalse(form.is_valid())
+        self.assertIn("pan", form.errors)
+
+    def test_malformed_ifsc_is_rejected(self):
+        form = SellerPayoutForm(self._data(bank_ifsc="12345"))
+        self.assertFalse(form.is_valid())
+        self.assertIn("bank_ifsc", form.errors)
+
+
+class SellerPayoutSetupViewTests(TestCase):
+    def setUp(self):
+        self.seller = _complete_profile(User.objects.create(phone="+919000000217"))
+        MemberStanding.objects.create(user=self.seller)
+        self.client.force_login(self.seller)
+
+    def test_login_required(self):
+        self.client.logout()
+        res = self.client.get(reverse("payments:payout_setup"))
+        self.assertNotEqual(res.status_code, 200)
+
+    def test_get_shows_the_form_when_no_account_exists_yet(self):
+        res = self.client.get(reverse("payments:payout_setup"))
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, "Submit payout details")
+
+    def test_get_shows_status_instead_of_the_form_once_submitted(self):
+        RazorpayLinkedAccount.objects.create(user=self.seller, razorpay_account_id="acc_x", status="under_review")
+        res = self.client.get(reverse("payments:payout_setup"))
+        self.assertNotContains(res, "Submit payout details")
+
+    def test_post_creates_the_linked_account(self):
+        with patch("payments.services.payment_service.create_linked_account", return_value={"id": "acc_new"}), \
+             patch("payments.services.payment_service.configure_route_settlement", return_value={}):
+            res = self.client.post(reverse("payments:payout_setup"), {
+                "legal_business_name": "Test Seller", "pan": "ABCDE1234F",
+                "bank_account_number": "1234567890", "bank_ifsc": "HDFC0001234",
+                "beneficiary_name": "Test Seller",
+            })
+
+        self.assertEqual(res.status_code, 302)
+        self.assertTrue(RazorpayLinkedAccount.objects.filter(user=self.seller).exists())
+
+
+class PaymentStatusViewTests(TestCase):
+    def setUp(self):
+        self.seller = _complete_profile(User.objects.create(phone="+919000000218"))
+        MemberStanding.objects.create(user=self.seller)
+        self.winner = _complete_profile(User.objects.create(phone="+919000000219"))
+        MemberStanding.objects.create(user=self.winner)
+        self.stranger = _complete_profile(User.objects.create(phone="+919000000220"))
+        MemberStanding.objects.create(user=self.stranger)
+        self.listing = Listing.objects.create(
+            seller=self.seller, title="Test Redline", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=timezone.now() - timedelta(minutes=1), status="closed_sold",
+            winner=self.winner, winning_bid_amount=Decimal("500"),
+        )
+        self.payment = Payment.objects.create(
+            listing=self.listing, winner=self.winner, seller=self.seller,
+            amount_paise=50000, commission_paise=5000, processing_fee_paise=2500, payout_amount_paise=42500,
+            status="payment_pending", payment_link_url="https://rzp.io/i/test",
+            payment_window_expires_at=timezone.now() + timedelta(hours=48),
+        )
+
+    def test_buyer_sees_the_pay_now_link_when_pending_with_a_link(self):
+        self.client.force_login(self.winner)
+        res = self.client.get(reverse("payments:status", args=[self.payment.public_id]))
+        self.assertContains(res, "Pay now")
+
+    def test_seller_sees_the_payout_setup_prompt_when_paid_held_with_no_account(self):
+        self.payment.status = "paid_held"
+        self.payment.save()
+        self.client.force_login(self.seller)
+        res = self.client.get(reverse("payments:status", args=[self.payment.public_id]))
+        self.assertContains(res, "Set up your payout details")
+
+    def test_a_non_party_gets_403(self):
+        self.client.force_login(self.stranger)
+        res = self.client.get(reverse("payments:status", args=[self.payment.public_id]))
+        self.assertEqual(res.status_code, 403)
+
+    def test_staff_can_view_any_payment(self):
+        self.stranger.is_staff = True
+        self.stranger.save()
+        self.client.force_login(self.stranger)
+        res = self.client.get(reverse("payments:status", args=[self.payment.public_id]))
+        self.assertEqual(res.status_code, 200)
+
+
+class RaiseDisputeViewTests(TestCase):
+    def setUp(self):
+        self.seller = _complete_profile(User.objects.create(phone="+919000000221"))
+        MemberStanding.objects.create(user=self.seller)
+        self.winner = _complete_profile(User.objects.create(phone="+919000000222"))
+        MemberStanding.objects.create(user=self.winner)
+        self.stranger = _complete_profile(User.objects.create(phone="+919000000223"))
+        MemberStanding.objects.create(user=self.stranger)
+        self.listing = Listing.objects.create(
+            seller=self.seller, title="Test Redline", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=timezone.now() - timedelta(minutes=1), status="closed_sold",
+            winner=self.winner, winning_bid_amount=Decimal("500"),
+        )
+        self.payment = Payment.objects.create(
+            listing=self.listing, winner=self.winner, seller=self.seller,
+            amount_paise=50000, commission_paise=5000, processing_fee_paise=2500, payout_amount_paise=42500,
+            status="paid_held", auto_release_at=timezone.now() + timedelta(days=3),
+            payment_window_expires_at=timezone.now() - timedelta(hours=1),
+        )
+
+    def test_creates_a_dispute_and_pauses_release(self):
+        self.client.force_login(self.winner)
+        res = self.client.post(reverse("payments:raise_dispute", args=[self.payment.public_id]), {
+            "reason": "item_not_received", "details": "Never showed up.",
+        })
+        self.assertEqual(res.status_code, 302)
+        self.assertTrue(Dispute.objects.filter(payment=self.payment).exists())
+        self.payment.refresh_from_db()
+        self.assertIsNone(self.payment.auto_release_at)
+
+    def test_a_second_dispute_on_the_same_payment_is_blocked(self):
+        Dispute.objects.create(
+            payment=self.payment, raised_by=self.seller, reason="other", details="d",
+            sla_response_due_at=timezone.now() + timedelta(hours=72),
+        )
+        self.client.force_login(self.winner)
+        res = self.client.post(reverse("payments:raise_dispute", args=[self.payment.public_id]), {
+            "reason": "item_not_received", "details": "Never showed up.",
+        })
+        self.assertEqual(res.status_code, 302)
+        self.assertEqual(Dispute.objects.filter(payment=self.payment).count(), 1)
+
+    def test_blocked_when_payment_is_not_paid_held(self):
+        self.payment.status = "released"
+        self.payment.save()
+        self.client.force_login(self.winner)
+        res = self.client.post(reverse("payments:raise_dispute", args=[self.payment.public_id]), {
+            "reason": "item_not_received", "details": "Never showed up.",
+        })
+        self.assertEqual(res.status_code, 302)
+        self.assertFalse(Dispute.objects.filter(payment=self.payment).exists())
+
+    def test_a_non_party_gets_403(self):
+        self.client.force_login(self.stranger)
+        res = self.client.get(reverse("payments:raise_dispute", args=[self.payment.public_id]))
+        self.assertEqual(res.status_code, 403)
+
 
 class RaiseDisputeTests(TestCase):
     def setUp(self):
@@ -386,6 +617,29 @@ class WebhookViewTests(TestCase):
     def test_an_unhandled_but_genuinely_signed_event_still_returns_200(self):
         """Returning non-200 makes Razorpay retry and eventually disable
         the webhook -- the right response to "we got this, don't act on
-        it yet" is still 200, not an error."""
-        res = self._signed_post({"event": "account.instantly_activated", "payload": {}})
+        it yet" is still 200, not an error. payment.dispute.created is
+        Razorpay's own chargeback mechanism, deliberately not handled --
+        see razorpay_webhook_view's docstring."""
+        res = self._signed_post({"event": "payment.dispute.created", "payload": {}})
+        self.assertEqual(res.status_code, 200)
+
+    def test_account_activated_event_updates_the_linked_account_status(self):
+        seller = _complete_profile(User.objects.create(phone="+919000000215"))
+        MemberStanding.objects.create(user=seller)
+        linked_account = RazorpayLinkedAccount.objects.create(user=seller, razorpay_account_id="acc_webhook_test", status="created")
+
+        res = self._signed_post({
+            "event": "account.activated",
+            "payload": {"account": {"entity": {"id": "acc_webhook_test"}}},
+        })
+
+        self.assertEqual(res.status_code, 200)
+        linked_account.refresh_from_db()
+        self.assertEqual(linked_account.status, "activated")
+
+    def test_account_event_for_an_unknown_account_id_does_not_crash(self):
+        res = self._signed_post({
+            "event": "account.rejected",
+            "payload": {"account": {"entity": {"id": "acc_does_not_exist"}}},
+        })
         self.assertEqual(res.status_code, 200)

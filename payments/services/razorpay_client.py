@@ -102,6 +102,34 @@ def create_linked_account(*, legal_business_name: str, contact_name: str, email:
     return response.json()
 
 
+def configure_route_settlement(*, account_id: str, account_number: str, ifsc: str, beneficiary_name: str) -> dict:
+    """Second of Razorpay Route's two onboarding calls -- create_linked_account() above
+    only establishes identity/KYC (PAN, contact info); this requests the "route" product
+    configuration on that account with the actual settlement bank details, which is what
+    lets Razorpay send it money at all. Same lower-confidence caveat as
+    create_linked_account's own docstring: verify the exact payload shape (this module's
+    docstring) against https://razorpay.com/docs/api/partners/route/linked-account/
+    before the first real seller's submission goes through it -- Route's onboarding
+    payload has changed shape across API versions before.
+    """
+    response = requests.post(
+        f"{BASE_URL}/accounts/{account_id}/products",
+        auth=_auth(),
+        json={
+            "product_name": "route",
+            "tnc_accepted": True,
+            "settlements": {
+                "account_number": account_number,
+                "ifsc_code": ifsc,
+                "beneficiary_name": beneficiary_name,
+            },
+        },
+        timeout=15,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
 def create_transfer(*, payment_id: str, linked_account_id: str, amount_paise: int) -> dict:
     """Split a captured payment to a seller's linked account -- the Route
     transfer that actually moves the payout portion (amount minus both

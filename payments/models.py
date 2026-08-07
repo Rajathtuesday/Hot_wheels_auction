@@ -123,6 +123,13 @@ class Payment(models.Model):
     processing_fee_paise = models.PositiveIntegerField()
     payout_amount_paise = models.PositiveIntegerField(help_text="amount_paise minus both fees -- what the seller actually receives.")
 
+    payment_link_url = models.URLField(
+        blank=True,
+        help_text="Razorpay's hosted payment page (short_url from create_payment_link) -- "
+                   "what a buyer clicks to actually pay. Buyers also get this via SMS "
+                   "directly from Razorpay; this is the same link, just persisted so the "
+                   "buyer's own payment-status page can render it too.",
+    )
     razorpay_order_id = models.CharField(max_length=64, unique=True, null=True, blank=True)
     razorpay_payment_id = models.CharField(max_length=64, unique=True, null=True, blank=True)
     razorpay_transfer_id = models.CharField(max_length=64, unique=True, null=True, blank=True)
