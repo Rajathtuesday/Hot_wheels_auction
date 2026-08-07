@@ -1,8 +1,11 @@
-# Hot Wheels Auctions — MVP
+# Hot Wheels Auctions
 
 A phone+OTP auction platform for the (currently WhatsApp/Facebook-scattered)
-India Hot Wheels collector community. No payments in this version, on
-purpose, see `DJANGO_APPS_AND_MODELS_PLAN.md` for why and what Phase 2 adds.
+India Hot Wheels collector community. MVP (listings + bidding, no money
+moving) plus Phase 2 (real Razorpay escrow payments) — see
+`DJANGO_APPS_AND_MODELS_PLAN.md` for the original design and
+`TESTING_PHASE2_PAYMENTS.md` for how to actually exercise the payments app,
+including a live signed-webhook test against a real running server.
 
 ## Folder structure, and why it's shaped this way
 
@@ -66,8 +69,25 @@ bidding/                  # the highest-frequency, most security-sensitive write
   services/bid_service.py #   place_bid() -- THE concurrency-safe locking logic, read the
                             #   big comment at the top of this file before touching it
   throttles.py             #   per-user AND per-IP rate limits on the bid endpoint
-moderation/                # member behavior reports (no refunds yet, nothing to refund
-                            # until Phase 2, this just builds a reliability record)
+payments/                 # Phase 2: Razorpay escrow -- Payment/Dispute/PlatformFeeConfig/
+                            # RazorpayLinkedAccount models, webhook endpoint, scheduled
+                            # expire/release jobs. See TESTING_PHASE2_PAYMENTS.md.
+  services/
+    razorpay_client.py     #   raw `requests` + HTTP Basic Auth, no SDK -- one function
+                            #   per Razorpay API call actually used
+    payment_service.py     #   start_payment_for_listing() / confirm_payment() /
+                            #   expire_if_due() / release_if_due() / raise_dispute() --
+                            #   the orchestration layer, same views/services split as
+                            #   every other app
+  views.py                 #   razorpay_webhook_view -- HMAC-verified (fail-closed),
+                            #   the ONLY unauthenticated write path in this project
+  management/commands/
+    expire_unpaid_wins.py      # run every minute (cron) -- unpaid win past 48h cascades
+                                # to the next bidder or closes the listing unsold
+    release_pending_payouts.py # run every minute (cron) -- paid_held past the
+                                # auto-release window, no open Dispute, pays the seller
+moderation/                # member behavior reports (report -> warn/suspend; not
+                            # wired to a Dispute automatically, admin judgment either way)
 auditlog/                  # a persisted copy of everything the app's loggers emit --
                             # console output disappears on restart, this survives in the
                             # database and is browsable (read-only) at /admin/auditlog/
@@ -116,11 +136,21 @@ small integers.
   there.
 - **Phone numbers are never shown to other members outside one gated
   place.** `listings.contact_reveal_view` is the only page that shows a
-  raw phone number to another member, and only to the winner/seller, only
-  after a listing closes. Everywhere else a member's identity needs to be
+  raw phone number to another member, and only to the winner/seller, and
+  (Phase 2) only once payment is actually confirmed held in escrow, not
+  the moment a listing closes -- see "Payments (Phase 2)" below for why
+  that timing matters. Everywhere else a member's identity needs to be
   visible (bid history, the "Seller: ..." line) uses
   `accounts.models.User.display_name` (first name + last initial)
   instead.
+- **The Razorpay webhook is the one unauthenticated write path in this
+  project, and it's signature-verified before anything else runs.**
+  `payments/views.py::_verify_signature` computes HMAC-SHA256 of the raw
+  request body against `RAZORPAY_WEBHOOK_SECRET` and compares with
+  `hmac.compare_digest` (never `==`, which leaks timing information one
+  byte at a time). A missing/invalid signature is rejected with 400 before
+  the payload is even parsed as JSON. `@csrf_exempt` is safe here only
+  *because* of this check -- see the docstring on that view.
 
 ## Running locally
 
@@ -175,12 +205,18 @@ survives a server restart, which the console does not.
 python manage.py test
 ```
 
-90 tests as of this writing, including a real two-thread concurrency test
+173 tests as of this writing, including a real two-thread concurrency test
 proving the bid lock actually works (not just that the code reads
-correctly), and a suite in `listings/tests.py::PhotoServiceTests` that
-feeds `process_uploaded_photo()` an actual non-image file, an actual SVG,
-and an actual oversized file to prove the security checks reject them,
-not just that they're present in the code.
+correctly), a suite in `listings/tests.py::PhotoServiceTests` that feeds
+`process_uploaded_photo()` an actual non-image file, an actual SVG, and an
+actual oversized file to prove the security checks reject them, not just
+that they're present in the code, and `payments/tests.py` (24 tests)
+covering the whole escrow lifecycle with real HMAC-signed webhook requests
+against `override_settings`, not just mocked assertions. See
+`TESTING_PHASE2_PAYMENTS.md` for how to also run a live signed webhook
+against your real running dev server (via ngrok), not just the automated
+suite, plus where to look (ngrok's inspector, Razorpay's own webhook logs,
+the console, `/admin/auditlog/`) when a webhook doesn't land.
 
 ## What's built vs. what's still ahead
 
@@ -191,24 +227,58 @@ in the bid/listing services as defense-in-depth); listings (member
 submission with multi-photo upload + client-side previews, sanitized and
 compressed server-side, trusted-seller auto-approval after a clean track
 record, a staff review queue with approve/reject-with-reason, admin
-bulk-approve as an alternative); seller self-withdraw within an hour of
-posting as long as nobody's bid yet; a minimum 3-hour listing duration; the
-full bidding engine (locking, anti-sniping, shill-bid prevention, a live
-JS countdown, live-updating current bid *and* bid history via htmx
-polling, an approximate "N people viewing" counter); the close job;
-contact reveal after a listing closes (member identity elsewhere shown as
-a display name, never a phone number); member reporting with
-warn/suspend; Turnstile + dual rate limiting on the bid endpoint; honeypot
-fields; hashed (UUID) public URLs; a persisted, admin-browsable log of
-every significant event; a swappable theme layer.
+bulk-approve as an alternative, admin revoke on a live listing); seller
+self-withdraw within an hour of posting as long as nobody's bid yet; a
+minimum 3-hour listing duration; the full bidding engine (locking,
+anti-sniping, shill-bid prevention, a live JS countdown, live-updating
+current bid *and* bid history via htmx polling with millisecond-precision
+timestamps, an approximate "N people viewing" counter); the close job
+(self-healing: also runs lazily, capped, from page views, so a dead cron
+doesn't leave listings stuck showing "Live" past their closing time);
+public status badges on every listing everywhere one appears; a staff
+closed-auctions page (search + status filter, proven N+1-safe) and a public
+past-auctions page (title search only, a short `confirmation_code` instead
+of the sequential id, no phone numbers) so buyers can look up a specific
+past sale without exposing enumerable IDs; member reporting with
+warn/suspend, plus direct admin suspend/ban independent of a report; account
+suspension is enforced, not just recorded; Turnstile + dual rate limiting on
+the bid endpoint; honeypot fields; hashed (UUID) public URLs; a persisted,
+admin-browsable log of every significant event; a swappable theme layer.
 
-**Not built yet, deliberately Phase 2:** all Razorpay/payments
-(registration fee, escrow, payouts, disputes tied to a payout hold),
-Google OAuth as a secondary login (scaffolded as a UI stub only, needs
-real Google credentials to function), a real SMS provider (currently
+**Built (Phase 2 — Razorpay escrow payments):** a `Payment` created the
+moment a listing closes sold, with a Razorpay Payment Link sent straight to
+the buyer; a signature-verified webhook (`payment.captured`/`payment.failed`)
+that's the *only* place `contact_released_at` gets set for a real sale —
+buyer and seller can no longer see each other's contact info until money is
+actually confirmed held, closing the "just settle directly and skip
+payment" gap that existed if contact released at close; an unpaid win past
+its 48h window automatically cascades to the next-highest bidder or closes
+the listing unsold; a `paid_held` payment past its auto-release window with
+no open `Dispute` automatically releases to the seller; both of those
+scheduled paths are self-healing the same way the listing close job is
+(bulk cron command + lazy capped fallback). Tested end-to-end including a
+real signed webhook through a live ngrok tunnel, not just mocks — see
+`TESTING_PHASE2_PAYMENTS.md`.
+
+**Not built yet — the actual blocker before Phase 2 can run with real
+money:** there is no seller payout-KYC flow yet (collecting PAN/bank
+details and calling Razorpay's `create_linked_account`), so
+`RazorpayLinkedAccount` never gets created for a seller.
+`release_if_due()` correctly detects this, logs it, and leaves the
+`Payment` safely `paid_held` rather than crashing or losing money — but
+until that flow is built, every real sale's payout sits stuck at that
+step indefinitely. Also not built: an in-app "you won, here's your
+payment status" page (`Payment.public_id` exists for this, no view uses
+it yet — buyers currently rely entirely on Razorpay's own SMS to the
+payment link); a UI for buyer/seller to raise a `Dispute`
+(`raise_dispute()` exists as a service function, nothing calls it yet);
+handling for the `account.*`/`fund_account.validation.*` webhook events
+(currently logged, not acted on — arrives with the KYC flow). Also still
+deferred, unrelated to payments: Google OAuth as a secondary login
+(scaffolded as a UI stub only), a real SMS provider (currently
 console-only in DEBUG), file storage on R2/S3 instead of local disk for
 `ListingPhoto`, a shared cache (Redis) so the viewer-presence counter and
 rate limiting stay accurate across more than one server process.
 
-See `DJANGO_APPS_AND_MODELS_PLAN.md` for the full Phase 2 design, already
-written, not yet built.
+See `DJANGO_APPS_AND_MODELS_PLAN.md` for the original Phase 2 design and
+`TESTING_PHASE2_PAYMENTS.md` for how to test any of the above yourself.

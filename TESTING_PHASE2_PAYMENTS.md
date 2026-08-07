@@ -1,0 +1,251 @@
+# Testing Phase 2 (Razorpay payments)
+
+How to actually exercise the payments app end-to-end on your own machine —
+automated tests, a live signed webhook against your real running server, and
+where to look when something doesn't land. Written after the exact session
+where the ngrok + `ALLOWED_HOSTS` + stale-server issues below were hit and
+fixed for real, not hypothetically.
+
+## 1. Automated tests (do this first, every time)
+
+```
+python manage.py test
+```
+
+173 tests as of this writing, all apps included. The payments-specific ones
+live in `payments/tests.py` (24 tests) and cover, with real HMAC signatures
+and real `CaptureQueriesContext` assertions, not just comment-claimed
+behavior:
+
+- `to_paise()` rounding
+- `start_payment_for_listing` — correct fee split, correct 48h window, the
+  Razorpay client call is mocked (no real network call in tests, ever)
+- `confirm_payment` — marks `paid_held`, sets `auto_release_at`, and is the
+  one place `Listing.contact_released_at` gets set for a real sale
+- `mark_payment_failed`
+- `expire_if_due` — cascades to the next-highest bidder, or closes unsold
+- `release_if_due` — including the "no `RazorpayLinkedAccount` yet" case,
+  which must leave the `Payment` safely `paid_held`, not crash or silently
+  lose the money
+- `raise_dispute` — nulls `auto_release_at` immediately
+- the webhook view itself — a request with a bad/missing signature is
+  rejected with 400 *before* any event handling runs; a genuine signature
+  (computed the same way Razorpay computes it) is accepted
+
+Every test that would otherwise hit Razorpay's real API mocks
+`payments.services.payment_service.create_payment_link` /
+`create_transfer` via `unittest.mock.patch`. If you add a new code path that
+calls `razorpay_client`, mock it the same way — a test suite that makes real
+network calls is flaky by construction and this project has zero tolerance
+for that.
+
+## 2. Local server + ngrok, so Razorpay can actually reach you
+
+Razorpay's webhooks come from the public internet; `127.0.0.1:8000` isn't
+reachable from there. ngrok tunnels a public HTTPS URL to your local dev
+server.
+
+```
+python manage.py runserver 127.0.0.1:8000
+ngrok http 8000
+```
+
+ngrok prints a URL like `https://<something>.ngrok-free.dev`. Two things
+that will silently break this and did during development:
+
+- **`ALLOWED_HOSTS`.** Django rejects any `Host` header not in
+  `DJANGO_ALLOWED_HOSTS` with a 400 `DisallowedHost`, before your view ever
+  runs. `.env` already includes `.ngrok-free.dev` (the leading dot is
+  Django's wildcard-subdomain syntax) so this survives ngrok handing you a
+  different random subdomain on a future restart — you shouldn't need to
+  touch this again unless ngrok changes domains entirely.
+- **Stale `runserver` processes.** Killing a background dev server with
+  `pkill -f runserver` from Git Bash does **not** reliably kill a native
+  Windows Python process — it'll keep the port bound with the *old*
+  `.env` values loaded (env vars are read once, at process start;
+  `load_dotenv()` doesn't override values already in `os.environ`, so even a
+  correctly-edited `.env` won't reach an already-running process). If a
+  webhook test is behaving like your `.env` changes aren't taking effect,
+  check for duplicate processes before anything else:
+  ```
+  netstat -ano | findstr :8000
+  taskkill /F /PID <pid>
+  ```
+  Confirm the port is actually free (`netstat -ano | findstr :8000` returns
+  nothing), then start exactly one `runserver`.
+
+Sanity-check before touching Razorpay at all:
+
+```
+curl http://127.0.0.1:8000/          # expect 200
+curl https://<your-ngrok-domain>/    # expect 200, same as above
+```
+
+If the second one 400s with `DisallowedHost`, it's one of the two issues
+above — check `tail -f` on wherever you're logging server output.
+
+## 3. Sending a real signed webhook yourself (no Razorpay dashboard needed)
+
+This proves the *deployed* code path — real HTTP, real settings, real
+database — not just the mocked unit tests. Useful any time you touch
+`payments/views.py` or the webhook secret.
+
+**Step 1 — create a `payment_pending` Payment to target.** Use a real
+listing/winner/seller from your dev data (`manage.py seed_demo_data` gives
+you some), or `manage.py shell`:
+
+```python
+import uuid
+from datetime import timedelta
+from django.utils import timezone
+from listings.models import Listing
+from payments.models import Payment
+from accounts.models import User
+
+seller = User.objects.get(phone="+919000000101")
+buyer = User.objects.get(phone="+919000000102")
+listing = Listing.objects.filter(seller=seller).first()
+
+order_id = f"order_livetest_{uuid.uuid4().hex[:10]}"
+Payment.objects.create(
+    listing=listing, winner=buyer, seller=seller,
+    amount_paise=150000, commission_paise=15000, processing_fee_paise=7500,
+    payout_amount_paise=127500,
+    razorpay_order_id=order_id,
+    status="payment_pending",
+    payment_window_expires_at=timezone.now() + timedelta(hours=48),
+)
+print(order_id)
+```
+
+**Step 2 — build a payload matching Razorpay's real shape and sign it**
+with the exact secret in `.env` (`RAZORPAY_WEBHOOK_SECRET`):
+
+```python
+import json, hmac, hashlib
+
+order_id = "order_livetest_..."  # from step 1
+payload = {
+    "entity": "event", "account_id": "acc_test", "event": "payment.captured",
+    "contains": ["payment"],
+    "payload": {"payment": {"entity": {
+        "id": "pay_livetest123", "order_id": order_id,
+        "status": "captured", "amount": 150000,
+    }}},
+    "created_at": 1234567890,
+}
+body = json.dumps(payload).encode()
+secret = "<paste RAZORPAY_WEBHOOK_SECRET from .env>"
+sig = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+open("webhook_body.json", "wb").write(body)
+print(sig)
+```
+
+Write the body file somewhere your shell can actually find it — on
+Windows, a bare `/tmp/...` path resolves differently for native Python
+(`F:\tmp\...`) than for Git Bash (`/tmp/...` under its own root). Use a full
+Windows path, or a directory you've confirmed both tools agree on, or you'll
+get a confusing "signature invalid" that's actually "wrong file entirely."
+
+**Step 3 — send it:**
+
+```bash
+# wrong signature -> expect 400
+curl -X POST https://<your-ngrok-domain>/payments/webhook/razorpay/ \
+  -H "Content-Type: application/json" -H "X-Razorpay-Signature: deadbeef" \
+  --data-binary @webhook_body.json
+
+# real signature -> expect 200
+curl -X POST https://<your-ngrok-domain>/payments/webhook/razorpay/ \
+  -H "Content-Type: application/json" -H "X-Razorpay-Signature: <sig from step 2>" \
+  --data-binary @webhook_body.json
+```
+
+**Step 4 — confirm the database actually moved**, not just the HTTP status:
+
+```python
+from payments.models import Payment
+p = Payment.objects.get(razorpay_order_id=order_id)
+print(p.status, p.razorpay_payment_id, p.paid_at, p.auto_release_at)
+print(p.listing.contact_released_at)   # should now be set
+```
+
+Expect `status="paid_held"`, `auto_release_at` six days out
+(`AUTO_RELEASE_WINDOW` in `payment_service.py`), and — the whole point of
+the Phase 2 behavioral change — `listing.contact_released_at` now set, when
+it wasn't at close time.
+
+**Clean up** the synthetic Payment/listing state afterward if this wasn't a
+real sale (`Payment.objects.get(...).delete()`, reset
+`listing.contact_released_at = None`), so dev data doesn't accumulate fake
+"paid" records.
+
+## 4. Using Razorpay's own dashboard test tool instead
+
+Once the webhook is registered in Razorpay's dashboard (Settings →
+Webhooks), pointed at `https://<your-ngrok-domain>/payments/webhook/razorpay/`,
+with the Secret field matching `RAZORPAY_WEBHOOK_SECRET` exactly:
+
+- Razorpay's dashboard lets you resend any past delivery, and in test mode
+  you can trigger real test-mode payments (test card/UPI credentials) that
+  produce genuine `payment.captured` events against your real endpoint.
+- Only subscribe to the events this project actually handles (see
+  `payments/views.py` and the Phase 2 plan) — `payment.captured`,
+  `payment.failed`, plus the KYC-related ones logged-but-not-yet-acted-on
+  (`account.*`, `fund_account.validation.*`, `payment.dispute.created`).
+  Don't blanket-subscribe to every category the setup screen offers; more
+  events just means more noise in a handler that ignores most of them
+  anyway right now.
+
+## 5. Where to actually look when a webhook doesn't land
+
+Four places, in the order that finds the problem fastest:
+
+1. **ngrok's local inspector** — `http://127.0.0.1:4040` while ngrok is
+   running. Shows every request that hit the tunnel, full headers and body,
+   and the response your server sent back. This tells you immediately
+   whether Razorpay even reached you, and with what status code — the
+   fastest way to tell "Razorpay never sent it" from "it arrived and got
+   rejected."
+2. **Razorpay's dashboard webhook logs** — Settings → Webhooks → click the
+   specific webhook → its delivery log shows every attempt, response code,
+   and response body Razorpay recorded, plus automatic retries. If ngrok's
+   inspector shows nothing arrived, the problem is on Razorpay's side
+   (webhook not saved, wrong URL, wrong events subscribed) — check here.
+3. **Django's own console / server log** — every webhook hit logs
+   `"Razorpay webhook received: <event>"` or the specific rejection reason
+   (`"invalid or missing signature"`, `"body wasn't valid JSON"`) from
+   `payments/views.py`. This is where you find out *why* a 400 happened.
+4. **`/admin/auditlog/logentry/`** — the same log lines, persisted, so they
+   survive a server restart (the console doesn't). Filter by logger name
+   `hotwheels_auction.payments`.
+
+A signature rejection with everything else looking correct is almost always
+the secret not matching between `.env` and the dashboard's Secret field —
+re-paste it in both places rather than guessing.
+
+## 6. What "Phase 2 complete" does and doesn't mean right now
+
+Tested and working end-to-end (all of section 1-3 above pass, including a
+live non-mocked webhook through a real ngrok tunnel):
+
+- Payment created + Razorpay payment link requested the moment a listing
+  closes sold
+- Webhook signature verification, fail-closed
+- `payment.captured` → `Payment` marked `paid_held`, contact info released
+  to buyer/seller (and *only* then, not at close — this is the confirmed
+  Phase 2 behavioral change)
+- `payment.failed` → tracked, doesn't fake success
+- Unpaid win past the 48h window → cascades to the next-highest bidder, or
+  closes unsold
+- `paid_held` past the auto-release window with no open Dispute → releases
+  to the seller
+
+**Not yet built — money can currently go in but cannot come out**: there is
+no seller payout-KYC flow (`RazorpayLinkedAccount` creation). `release_if_due`
+correctly detects a missing linked account, logs it, and leaves the Payment
+safely `paid_held` rather than crashing or losing the money — but until that
+flow exists, every real sale's payout will sit stuck at that step forever.
+This is the actual blocker before Phase 2 can go live with real money, not
+a nice-to-have. See `README.md`'s "What's built vs. what's still ahead" for
+the full list.

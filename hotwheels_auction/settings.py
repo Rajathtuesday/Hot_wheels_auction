@@ -51,6 +51,18 @@ TURNSTILE_SITE_KEY = os.environ.get("TURNSTILE_SITE_KEY", "")
 TURNSTILE_SECRET_KEY = os.environ.get("TURNSTILE_SECRET_KEY", "")
 
 # =====================================================
+# RAZORPAY (Phase 2 -- payments/escrow, not wired into any app yet, just
+# the account identity being made available). Read from env, never
+# hardcoded -- this is what makes "MVP/closed testing runs through
+# Rajath's own already-KYC'ed account, cut over to the client's account
+# before public launch" a config change, not a code change. Same for the
+# eventual switch from Test Mode keys (rzp_test_...) to Live Mode ones.
+# =====================================================
+RAZORPAY_KEY_ID = os.environ.get("RAZORPAY_KEY_ID", "")
+RAZORPAY_KEY_SECRET = os.environ.get("RAZORPAY_KEY_SECRET", "")
+RAZORPAY_WEBHOOK_SECRET = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "")
+
+# =====================================================
 # APPS
 # =====================================================
 
@@ -70,7 +82,7 @@ INSTALLED_APPS = [
     "bidding",
     "moderation",
     "auditlog",
-    # "payments" is Phase 2 -- not installed yet, deliberately, see the plan doc.
+    "payments",
 ]
 
 AUTH_USER_MODEL = "accounts.User"
@@ -149,14 +161,24 @@ USE_I18N = True
 USE_TZ = True
 
 # =====================================================
-# CACHE -- currently used for one thing: the approximate per-listing
-# "N people viewing this" counter (see listings.services.presence_service).
-# LocMemCache is per-process -- accurate with one dev server or one
-# gunicorn worker, but NOT shared across multiple worker processes in
-# production, so the count would undercount there. Swap this for a real
-# shared cache (Redis) before that number needs to be trustworthy at
-# production scale -- explicit here so "why is the viewer count wrong in
-# prod" has an obvious first place to look.
+# CACHE -- LocMemCache is per-process. Fine for one dev server, but NOT
+# shared across multiple gunicorn workers in production, which affects
+# more than just the thing this was originally added for:
+#
+# - listings.services.presence_service's "N people viewing this" counter
+#   undercounts across workers (the original reason this comment exists).
+# - django_ratelimit (OTP request/verify, listing submission) and both DRF
+#   throttle classes on the bid endpoint (bidding/throttles.py -- bid_user
+#   AND bid_ip) use this SAME cache by default. Per-process caching means
+#   a "20/min per user" limit quietly becomes ~20*N-workers/min once this
+#   runs with more than one worker -- every rate limit in this project is
+#   this cache's problem, not just the viewer count.
+#
+# Swap this for a real shared cache (Redis) before ANY of those need to be
+# trustworthy at production scale -- explicit here so a rate-limit or
+# viewer-count bug in prod has an obvious first place to look, instead of
+# someone staring at throttle/ratelimit code that looks correct in
+# isolation and wondering why it isn't holding.
 # =====================================================
 
 CACHES = {

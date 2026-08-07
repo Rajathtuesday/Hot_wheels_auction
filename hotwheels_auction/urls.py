@@ -9,6 +9,7 @@ urlpatterns = [
     path("accounts/", include("accounts.urls")),
     path("moderation/", include("moderation.urls")),
     path("api/", include("bidding.urls")),
+    path("payments/", include("payments.urls")),
     path("", include("listings.urls")),  # mounted at root: "" -> listings:list is the homepage
 ]
 
