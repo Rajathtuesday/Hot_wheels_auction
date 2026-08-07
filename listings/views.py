@@ -277,17 +277,27 @@ def closed_listings_view(request):
 
     query = request.GET.get("q", "").strip()
     if query:
-        search_filter = (
-            Q(title__icontains=query)
-            | Q(seller__phone__icontains=query)
-            | Q(seller__first_name__icontains=query)
-            | Q(seller__last_name__icontains=query)
-            | Q(winner__phone__icontains=query)
-            | Q(winner__first_name__icontains=query)
-            | Q(winner__last_name__icontains=query)
-        )
+        # A purely-numeric query means "look up Ref #N", full stop -- an exact id
+        # match only, never combined with the phone/name OR below. Every real
+        # phone number in this project is stored (and typed) in E.164 form with
+        # a leading "+" (see accounts.User.phone's help_text), so it never
+        # satisfies isdigit() -- a bare numeric query genuinely can't be a
+        # phone-number search. Without this split, searching "47" for Ref #47
+        # used to ALSO icontains-match any seller/winner phone number that
+        # happened to contain "47" anywhere in its 12 digits -- practically
+        # guaranteed noise, not a real match, on almost any short numeric query.
         if query.isdigit():
-            search_filter |= Q(id=int(query))
+            search_filter = Q(id=int(query)) | Q(title__icontains=query)
+        else:
+            search_filter = (
+                Q(title__icontains=query)
+                | Q(seller__phone__icontains=query)
+                | Q(seller__first_name__icontains=query)
+                | Q(seller__last_name__icontains=query)
+                | Q(winner__phone__icontains=query)
+                | Q(winner__first_name__icontains=query)
+                | Q(winner__last_name__icontains=query)
+            )
         listings = listings.filter(search_filter)
 
     return render(request, "listings/closed_listings.html", {

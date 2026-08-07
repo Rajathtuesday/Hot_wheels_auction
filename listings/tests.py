@@ -1280,6 +1280,19 @@ class ClosedListingsSearchTests(TestCase):
         self.assertContains(res, "Twin Mill Custom")
         self.assertNotContains(res, "Beach Bomb Rough")
 
+    def test_reference_number_search_does_not_also_match_a_phone_substring(self):
+        """Regression test: a purely-numeric query used to ALSO feed
+        seller/winner phone icontains, so searching a Ref # could
+        false-positive match any unrelated listing whose phone number
+        happened to contain those same digits anywhere -- essentially
+        guaranteed noise given real phone numbers are 12 digits long. A
+        digit-only query must mean "look up this exact Ref #", nothing
+        else."""
+        noise_digits = self.seller.phone.lstrip("+")[:6]
+        res = self._get(q=noise_digits)
+        self.assertNotContains(res, "Twin Mill Custom")
+        self.assertNotContains(res, "Beach Bomb Rough")
+
     def test_search_with_no_matches_shows_the_empty_state(self):
         res = self._get(q="no such listing exists")
         self.assertContains(res, "No closed auctions match that search.")

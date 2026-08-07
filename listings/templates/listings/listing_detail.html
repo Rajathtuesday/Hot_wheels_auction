@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load static %}
+{% load cachebust %}
 {% block title %}{{ listing.title }}{% endblock %}
 {% block content %}
 <h1>{{ listing.title }} <span class="status-badge status-{{ listing.status }}">{{ listing.get_status_display }}</span></h1>
@@ -88,5 +88,5 @@
 <script>
   window.BID_ENDPOINT = "{% url 'bidding:place_bid' listing.public_id %}";
 </script>
-<script src="{% static 'js/listing_detail.js' %}"></script>
+<script src="{% cachebust_static 'js/listing_detail.js' %}"></script>
 {% endblock %}

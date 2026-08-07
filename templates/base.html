@@ -1,10 +1,10 @@
-{% load static %}<!DOCTYPE html>
+{% load cachebust %}<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{% block title %}Hot Wheels Auctions{% endblock %}</title>
-<link rel="stylesheet" href="{% static 'css/theme.css' %}">
+<link rel="stylesheet" href="{% cachebust_static 'css/theme.css' %}">
 <script src="https://unpkg.com/htmx.org@1.9.12" defer></script>
 {% block extra_css %}{% endblock %}
 </head>

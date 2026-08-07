@@ -1,10 +1,12 @@
-# Testing Phase 2 (Razorpay payments)
+# Testing Phase 2 (Razorpay payments) — and where things stand operationally
 
 How to actually exercise the payments app end-to-end on your own machine —
 automated tests, a live signed webhook against your real running server, and
 where to look when something doesn't land. Written after the exact session
 where the ngrok + `ALLOWED_HOSTS` + stale-server issues below were hit and
-fixed for real, not hypothetically.
+fixed for real, not hypothetically. Section 7 covers questions that came up
+later and aren't payments-specific: where logs actually live, whether the
+scheduled jobs are running anywhere, and two other bugs fixed the same day.
 
 ## 1. Automated tests (do this first, every time)
 
@@ -265,3 +267,97 @@ handling. `fund_account.validation.*` webhook handling (bank penny-drop
 verification) — `account.*` status tracking already covers "is this
 seller's KYC good enough to pay." See `README.md`'s "What's built vs.
 what's still ahead" for the full, current list.
+
+## 7. Logs, scheduled jobs, and two other bugs fixed the same day
+
+### Where logs actually are
+
+Three places, and they're not redundant with each other — each shows
+something the others don't:
+
+1. **The console** (`docker logs`/terminal locally, or whatever your host
+   captures stdout into — Render, for instance, captures it automatically
+   into that service's own "Logs" tab, no extra setup needed). Shows
+   everything, but it's ephemeral: gone the moment the process restarts,
+   unless your host retains it for you.
+2. **`/admin/auditlog/logentry/`** — a persisted, searchable, filterable
+   database copy of every `hotwheels_auction.*` log line (see `LOGGING` in
+   `settings.py`). Survives a restart. This is where `payments`, `listings`,
+   `bidding`, `accounts`, `moderation`'s own application-level log lines
+   live long-term — payment link creation, webhook events, listing
+   approvals, OTP requests, all of it.
+3. **NOT currently persisted anywhere but the console**: Django's own
+   `django.request` logger (uncaught exceptions, 500 errors) is wired to
+   `console` only, deliberately kept separate from the database handler so
+   it can never loop on Django's own internal logging (see the comment on
+   `LOGGING["handlers"]["database"]` in `settings.py`). If a real crash
+   happens in production, the traceback is only as durable as your host's
+   own log retention — worth pointing a proper error tracker (Sentry or
+   similar) at this before relying on it for anything beyond local dev.
+
+### Scheduled jobs — not wired to run anywhere yet
+
+This is a real, currently-open gap, not a false alarm: `close_expired_listings`,
+`expire_unpaid_wins`, and `release_pending_payouts` exist as management
+commands and are individually tested, but nothing in this repository
+schedules them to actually run. Each one has a lazy, capped fallback that
+fires from ordinary page views (see `LAZY_CLOSE_BATCH_LIMIT`/`LAZY_BATCH_LIMIT`
+in the respective service modules), so the app doesn't silently break
+without a cron — but that fallback only processes what a real visitor's
+page load happens to trigger, at a capped rate. It is not a substitute for
+the real thing at any meaningful volume; it's a safety net, not a plan.
+
+There's no `render.yaml`, `Procfile`, or similar in this repo yet, so I
+don't know your actual deployment target well enough to wire this up
+without guessing — if you're deploying to Render, this needs three
+scheduled **Cron Job** services (Render's own primitive for this, separate
+from the web service), each running once a minute:
+
+```
+python manage.py close_expired_listings
+python manage.py expire_unpaid_wins
+python manage.py release_pending_payouts
+```
+
+Tell me the actual host once it's decided and I'll wire the exact config
+(a `render.yaml` Blueprint, a systemd timer, whatever fits) rather than
+guessing at a platform you may not be using.
+
+### Testing the reference-number search fix
+
+`listings:closed_results` (`?q=`) used to let a purely-numeric query (meant
+as "look up Ref #N") also fuzzy-match any seller/winner phone number that
+happened to contain those same digits anywhere — since phone numbers are
+12-digit strings, a short numeric query was nearly guaranteed to pull in
+unrelated listings. Fixed: a digit-only query now does an exact `id=`
+lookup only (plus a title match, in case the digits are part of a model
+name/year), never the phone/name OR. Covered by
+`ClosedListingsSearchTests.test_reference_number_search_does_not_also_match_a_phone_substring`
+in `listings/tests.py`. To see it by hand: open `/results/` as staff, note
+a listing's own Ref # and a *different* listing's seller phone number,
+search a 4-6 digit chunk lifted from that phone number, and confirm the
+listing it belongs to no longer appears unless that chunk happens to
+genuinely equal a real Ref #.
+
+### The stale-CSS-until-hard-refresh issue
+
+Not a template or data bug — a well-known browser-caching artifact of
+serving unversioned static files during local development. In `DEBUG`
+mode, `static/css/theme.css` (and the two JS files) are served from the
+same URL on every request with no explicit `Cache-Control` header, so
+browsers apply their own heuristic freshness and can go on serving an
+old cached copy for a while after you've edited the file, without ever
+re-checking the server. Production was never affected — WhiteNoise's
+`CompressedManifestStaticFilesStorage` already bakes a content hash into
+every static URL there, so any real change gets a brand-new URL
+automatically.
+
+Fixed for local dev with `core/templatetags/cachebust.py` — a
+`{% cachebust_static %}` tag (drop-in for `{% static %}`, now used in
+`base.html`, `listing_detail.html`, `submit_listing.html`) that appends
+the file's own on-disk modified time as a `?v=` query string, only when
+`DEBUG=True`. Editing the file changes its mtime, which changes the URL,
+which the browser has never cached before — no more hard refresh needed
+while iterating. Outside `DEBUG` it's a no-op passthrough, since the
+manifest storage already handles this. Covered by
+`core/tests.py::CachebustStaticTagTests`.
