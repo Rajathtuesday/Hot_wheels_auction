@@ -13,9 +13,10 @@
 </head>
 <body>
 <header class="site">
-  <a class="brand" href="{% url 'listings:list' %}">Hot Wheels Auctions</a>
+  <a class="brand" href="{% url 'listings:home' %}">Hot Wheels Auctions</a>
   <button class="nav-toggle" type="button" aria-label="Menu" aria-expanded="false" onclick="document.querySelector('header.site nav').classList.toggle('open')">&#9776;</button>
   <nav>
+    <a href="{% url 'listings:list' %}">Live auctions</a>
     <a href="{% url 'listings:past_auctions' %}">Past auctions</a>
     {% if user.is_authenticated %}
       <a href="{% url 'listings:submit' %}">List a car</a>
@@ -33,6 +34,7 @@
     {% endif %}
   </nav>
 </header>
+{% block hero %}{% endblock %}
 <div class="wrap">
 {% if messages %}
   <ul class="messages">
@@ -43,6 +45,13 @@
 {% endif %}
 {% block content %}{% endblock %}
 </div>
+<footer class="site-footer">
+  <div class="site-footer-inner">
+    <span>&copy; Hot Wheels Auctions</span>
+    <a href="{% url 'core:terms' %}">Terms and Conditions</a>
+    <a href="{% url 'core:privacy' %}">Privacy Policy</a>
+  </div>
+</footer>
 {% block extra_js %}{% endblock %}
 </body>
 </html>

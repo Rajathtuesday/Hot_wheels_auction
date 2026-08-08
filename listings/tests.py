@@ -161,9 +161,10 @@ class ListingServiceTests(TestCase):
         self.assertEqual(Listing.objects.count(), 0)
 
 
-class HomepageSortFilterTests(TestCase):
-    """listings:list's ?sort= filter -- "Closing soon" (default) vs.
-    "Long term". See listing_list_view's own comment for the reasoning."""
+class LiveListingsSortFilterTests(TestCase):
+    """listings:list (the live-auctions list, now at /live/ -- listings:home
+    is the actual homepage) 's ?sort= filter -- "Closing soon" (default)
+    vs. "Long term". See listing_list_view's own comment for the reasoning."""
 
     def setUp(self):
         self.seller = _complete_profile(User.objects.create(phone="+919000000230"))
@@ -193,6 +194,61 @@ class HomepageSortFilterTests(TestCase):
         res = self.client.get(reverse("listings:list"), {"sort": "nonsense"})
         content = res.content.decode()
         self.assertLess(content.index("Closing Soon Car"), content.index("Long Term Car"))
+
+
+class HomeViewTests(TestCase):
+    """listings:home ("/") -- the actual landing page, distinct from
+    listings:list (the live-auctions list, now at /live/)."""
+
+    def setUp(self):
+        self.seller = _complete_profile(User.objects.create(phone="+919000000250"))
+        MemberStanding.objects.create(user=self.seller)
+
+    def test_anonymous_visitor_can_reach_it(self):
+        res = self.client.get(reverse("listings:home"))
+        self.assertEqual(res.status_code, 200)
+
+    def test_shows_a_live_listing_in_the_teaser(self):
+        Listing.objects.create(
+            seller=self.seller, title="Teaser Car", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=timezone.now() + timedelta(hours=1), status="live",
+        )
+        res = self.client.get(reverse("listings:home"))
+        self.assertContains(res, "Teaser Car")
+
+    def test_shows_a_fallback_message_when_nothing_is_live(self):
+        res = self.client.get(reverse("listings:home"))
+        self.assertContains(res, "Nothing live right now")
+
+    def test_a_closed_listing_never_appears_in_the_teaser(self):
+        Listing.objects.create(
+            seller=self.seller, title="Already Closed Car", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=timezone.now() - timedelta(hours=1), status="closed_unsold",
+        )
+        res = self.client.get(reverse("listings:home"))
+        self.assertNotContains(res, "Already Closed Car")
+
+    def test_shows_correct_live_and_sold_counts(self):
+        Listing.objects.create(
+            seller=self.seller, title="Live One", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=timezone.now() + timedelta(hours=1), status="live",
+        )
+        Listing.objects.create(
+            seller=self.seller, title="Sold One", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=timezone.now() - timedelta(hours=1), status="closed_sold",
+            winning_bid_amount=Decimal("150"),
+        )
+        res = self.client.get(reverse("listings:home"))
+        self.assertEqual(res.context["live_count"], 1)
+        self.assertEqual(res.context["sold_count"], 1)
+
+    def test_nav_has_a_live_auctions_link_pointing_at_the_list_page(self):
+        res = self.client.get(reverse("listings:home"))
+        self.assertContains(res, reverse("listings:list"))
 
 
 class MyWinsViewTests(TestCase):
@@ -275,10 +331,11 @@ class ListingViewsTests(TestCase):
     pure service-layer test suite can't cover on its own.
 
     Every URL here is built with reverse(), not a hand-typed string. This
-    project mounts `listings` at the site root (see hotwheels_auction/urls.py,
-    "" -> listings:list is the homepage), not under a /listings/ prefix --
-    reverse() gets that right automatically and keeps these tests correct
-    even if the URL prefix ever changes."""
+    project mounts `listings` at the site root (see hotwheels_auction/urls.py
+    and listings/urls.py -- "" -> listings:home is the real landing page,
+    "live/" -> listings:list is the live-auctions list), not under a
+    /listings/ prefix -- reverse() gets that right automatically and keeps
+    these tests correct even if the URL prefix ever changes."""
 
     def setUp(self):
         """A live listing with a real seller, reused by most tests below.
@@ -294,25 +351,25 @@ class ListingViewsTests(TestCase):
             closing_time=timezone.now() + timedelta(hours=1), status="live",
         )
 
-    def test_homepage_lists_live_listings(self):
-        """The homepage (listings:list) shows live listings by title."""
+    def test_live_list_shows_live_listings(self):
+        """listings:list (the live-auctions list) shows live listings by title."""
         res = self.client.get(reverse("listings:list"))
         self.assertEqual(res.status_code, 200)
         self.assertContains(res, "Test Redline")
 
-    def test_homepage_shows_a_placeholder_thumb_when_a_listing_has_no_photo(self):
+    def test_live_list_shows_a_placeholder_thumb_when_a_listing_has_no_photo(self):
         """self.listing has no ListingPhoto attached -- must render the
         placeholder box, not a broken <img> tag with an empty src."""
         res = self.client.get(reverse("listings:list"))
         self.assertContains(res, "card-thumb-placeholder")
 
-    def test_homepage_shows_the_first_photo_as_a_thumbnail(self):
+    def test_live_list_shows_the_first_photo_as_a_thumbnail(self):
         ListingPhoto.objects.create(listing=self.listing, image=_fake_photo(), sort_order=0)
         res = self.client.get(reverse("listings:list"))
         self.assertContains(res, "card-thumb\"")
         self.assertNotContains(res, "card-thumb-placeholder")
 
-    def test_homepage_shows_a_status_badge(self):
+    def test_live_list_shows_a_status_badge(self):
         res = self.client.get(reverse("listings:list"))
         self.assertContains(res, "status-badge")
         self.assertContains(res, "Live")
@@ -1205,7 +1262,7 @@ class SelfHealingClosedListingTests(TestCase):
             closing_time=timezone.now() - timedelta(minutes=5), status="live",
         )
 
-    def test_homepage_does_not_list_an_overdue_listing_as_live(self):
+    def test_live_list_does_not_list_an_overdue_listing_as_live(self):
         res = self.client.get(reverse("listings:list"))
 
         self.assertNotContains(res, "Overdue Listing")

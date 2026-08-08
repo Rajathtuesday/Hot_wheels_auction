@@ -6,7 +6,8 @@ from . import views
 app_name = "listings"
 
 urlpatterns = [
-    path("", views.listing_list_view, name="list"),
+    path("", views.home_view, name="home"),
+    path("live/", views.listing_list_view, name="list"),
     path("submit/", views.submit_listing_view, name="submit"),
     path("mine/", views.my_listings_view, name="my_listings"),
     path("wins/", views.my_wins_view, name="my_wins"),

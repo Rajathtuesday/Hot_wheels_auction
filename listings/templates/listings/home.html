@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Hot Wheels Auctions — Buy and sell collectible Hot Wheels, safely{% endblock %}
+
+{% block hero %}
+<section class="hero">
+  <div class="hero-inner">
+    <h1>India's home for serious Hot Wheels collectors</h1>
+    <p class="hero-sub">Real auctions, phone-verified members, condition-graded listings, and a payment flow built for trust between two strangers who've never met.</p>
+    <div class="hero-cta">
+      <a href="{% url 'listings:list' %}" class="hero-btn-primary">Browse live auctions</a>
+      {% if user.is_authenticated %}
+        <a href="{% url 'listings:submit' %}" class="hero-btn-ghost">List a car</a>
+      {% else %}
+        <a href="{% url 'accounts:request_otp' %}" class="hero-btn-ghost">Log in / Register</a>
+      {% endif %}
+    </div>
+    <div class="hero-stats">
+      <div><strong>{{ live_count }}</strong><span>live right now</span></div>
+      <div><strong>{{ sold_count }}</strong><span>sold on the platform</span></div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block content %}
+<section class="how-it-works">
+  <h2>How it works</h2>
+  <div class="steps">
+    <div class="step-card">
+      <span class="step-num">1</span>
+      <h3>List</h3>
+      <p>Photograph your car, set a starting price and minimum bid increment. Trusted sellers with a clean track record go live instantly, no waiting on review.</p>
+    </div>
+    <div class="step-card">
+      <span class="step-num">2</span>
+      <h3>Bid</h3>
+      <p>Live bidding with anti-sniping protection — a bid in the closing seconds extends the clock, so nobody loses an auction to a last-second snipe.</p>
+    </div>
+    <div class="step-card">
+      <span class="step-num">3</span>
+      <h3>Win &amp; pay</h3>
+      <p>Contact details release the moment an auction closes. Pay the seller directly by UPI, with a scannable QR code and the amount already filled in.</p>
+    </div>
+  </div>
+</section>
+
+{% if live_preview %}
+<section class="teaser">
+  <div class="teaser-head">
+    <h2>Closing soon</h2>
+    <a href="{% url 'listings:list' %}">See all live auctions &rarr;</a>
+  </div>
+  <div class="teaser-grid">
+    {% for listing in live_preview %}
+      <a class="teaser-card" href="{% url 'listings:detail' listing.public_id %}">
+        {% with photo=listing.photos.all.0 %}
+          {% if photo %}
+            <img src="{{ photo.image.url }}" alt="{{ listing.title }}" loading="lazy">
+          {% else %}
+            <div class="teaser-card-placeholder"></div>
+          {% endif %}
+        {% endwith %}
+        <div class="teaser-card-body">
+          <div class="teaser-card-title">{{ listing.title }}</div>
+          <div class="teaser-card-meta">
+            {% if listing.current_high_bid_amount %}&#8377;{{ listing.current_high_bid_amount }}{% else %}&#8377;{{ listing.starting_price }} starting{% endif %}
+          </div>
+        </div>
+      </a>
+    {% endfor %}
+  </div>
+</section>
+{% else %}
+<section class="teaser">
+  <p class="section-hint">Nothing live right now. <a href="{% url 'listings:past_auctions' %}">See past auctions</a> or {% if user.is_authenticated %}<a href="{% url 'listings:submit' %}">list something yourself</a>{% else %}<a href="{% url 'accounts:request_otp' %}">register to list something</a>{% endif %}.</p>
+</section>
+{% endif %}
+{% endblock %}

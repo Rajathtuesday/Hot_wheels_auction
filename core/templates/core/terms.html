@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Terms and Conditions{% endblock %}
+{% block content %}
+<h1>Terms and Conditions</h1>
+<p class="section-hint">Last updated: draft, not yet published. This is a working draft written to match how the platform actually behaves today — it has not been reviewed by a lawyer and should not be treated as final until it has.</p>
+
+<div class="card">
+  <p><strong>Plain-language summary before the formal text below:</strong> Hot Wheels Auctions is a place to list and bid on collectible Hot Wheels cars. We verify members by phone number and moderate reports of bad behavior, but we are not a party to any sale — once an auction closes, the buyer and seller are responsible for completing payment and handoff between themselves (unless a listing is specifically marked as using our escrow payment flow, in which case different rules in Section 6 apply).</p>
+</div>
+
+<h2>1. Who this agreement is with</h2>
+<p>These terms are between you and the operator of Hot Wheels Auctions ("we," "us," "the platform"). By registering an account, you agree to these terms and to our <a href="{% url 'core:privacy' %}">Privacy Policy</a>.</p>
+
+<h2>2. Eligibility and your account</h2>
+<p>You must provide a real, working phone number and complete the required profile fields (name, email, city, address, pincode) to use the platform. One account per phone number. You're responsible for keeping your login (your verified phone number and any OTP codes sent to it) secure — do not share OTP codes with anyone, we will never ask for one outside the login flow itself.</p>
+
+<h2>3. Listings</h2>
+<p>When you list an item, you're representing that the description, condition grading, and photographs are accurate and that you actually own the item and are entitled to sell it. Listings may be reviewed before going live, or auto-approved based on your account's track record. We may reject, revoke, or remove a listing at our discretion, including after it has gone live, if it violates these terms or a report against it is substantiated.</p>
+
+<h2>4. Bidding</h2>
+<p>A bid is a binding commitment to buy the item at that price if you win the auction. Do not bid unless you intend to complete the purchase. Repeated failure to complete a purchase after winning may result in account suspension. Auctions may extend automatically if a bid is placed in the closing moments, to prevent last-second sniping — this is a normal, intended part of how bidding works here, not an error.</p>
+
+<h2>5. What happens when an auction closes</h2>
+<p>The winning bidder and the seller both get notified, and contact details are released between the two of you so you can arrange payment and handoff. What happens next depends on which payment mode is active for the platform at the time:</p>
+<ul>
+  <li><strong>Direct payment (the current default):</strong> the buyer pays the seller directly, by UPI or another method you agree on between yourselves. <strong>The platform is not involved in this payment, does not hold funds, and cannot reverse, refund, or guarantee it.</strong> You are transacting directly with another member, the same as you would arranging a sale through a classifieds site. Exercise the same caution you would with any stranger-to-stranger transaction.</li>
+  <li><strong>Escrow payment (when active):</strong> if a listing uses the platform's escrow flow, the buyer's payment is held by our payment processor and only released to the seller after both a hold period and (if applicable) dispute resolution. Section 6 below covers this in more detail. This mode is not always active — check which mode applies before assuming payment protection exists.</li>
+</ul>
+
+<h2>6. Escrow, fees, and disputes (only when escrow mode is active)</h2>
+<p>When escrow is active: the platform charges a commission and a processing fee (shown to the buyer as separate line items before payment, never blended into one number). Funds are held until a fixed release window passes, unless a dispute is raised first. Either party may raise one dispute per transaction while funds are held; doing so pauses the release until an admin reviews it. Refund-vs-release decisions in a dispute are made at the platform's discretion based on the evidence provided.</p>
+
+<h2>7. Reporting and account suspension</h2>
+<p>You can report another member for reasons including a no-show after winning, an item not matching its description, or an unresponsive counterparty. Reports are reviewed by an admin, who may warn or suspend the reported account. Suspension prevents bidding and listing. We may also suspend an account directly, without a prior report, for clear violations of these terms.</p>
+
+<h2>8. No warranty on items</h2>
+<p>We do not inspect, authenticate, or grade the condition of any item listed. Condition descriptions and grading are provided by the seller. We are a venue for the transaction, not a guarantor of the item's authenticity or condition.</p>
+
+<h2>9. Limitation of liability</h2>
+<p>The platform is provided as-is. To the fullest extent permitted by law, we are not liable for disputes between members, losses from a direct (non-escrow) payment, or the accuracy of any listing.</p>
+
+<h2>10. Changes to these terms</h2>
+<p>We may update these terms as the platform's features change (for example, if escrow becomes the default payment mode, or new features are added). Continued use of the platform after a change means you accept the updated terms.</p>
+
+<h2>11. Governing law</h2>
+<p>These terms are governed by the laws of India.</p>
+
+<h2>12. Contact</h2>
+<p>Questions about these terms can be raised through the platform's reporting/support channels.</p>
+{% endblock %}

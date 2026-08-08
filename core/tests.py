@@ -3,6 +3,7 @@ from unittest.mock import patch
 from django.conf import settings
 from django.template import Context, Template
 from django.test import TestCase, override_settings
+from django.urls import reverse
 
 from core.services.whatsapp_client import send_sale_notification, send_whatsapp_otp, send_win_notification
 from core.templatetags.upi_qr import build_upi_uri, upi_qr_code
@@ -138,4 +139,27 @@ class WinAndSaleNotificationTests(TestCase):
     def test_returns_false_with_no_credentials_configured(self):
         result = send_sale_notification("+919876543210", listing_title="Twin Mill", amount="500")
         self.assertFalse(result)
+
+
+class TermsAndPrivacyPageTests(TestCase):
+    """core:terms/core:privacy -- static legal pages, no auth, no DB."""
+
+    def test_terms_page_renders(self):
+        res = self.client.get(reverse("core:terms"))
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, "Terms and Conditions")
+
+    def test_privacy_page_renders(self):
+        res = self.client.get(reverse("core:privacy"))
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, "Privacy Policy")
+
+    def test_terms_links_to_privacy(self):
+        res = self.client.get(reverse("core:terms"))
+        self.assertContains(res, reverse("core:privacy"))
+
+    def test_footer_links_appear_on_every_page(self):
+        res = self.client.get(reverse("listings:home"))
+        self.assertContains(res, reverse("core:terms"))
+        self.assertContains(res, reverse("core:privacy"))
 

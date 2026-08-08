@@ -46,6 +46,25 @@ def _viewer_key(request):
     return f"ip:{get_client_ip(request)}"
 
 
+def home_view(request):
+    """The real homepage ("/") -- a landing page for a first-time visitor
+    who isn't ready to bid yet, distinct from the live-auctions list itself
+    (listings:list, now at /live/). Kept deliberately light: a few live
+    listings as a teaser (soonest-closing first, same ordering logic as
+    listing_list_view's default), and two counts for basic trust signal
+    ("this is a real, active platform," not just marketing copy). No
+    close_all_due_listings() call here -- that's listing_list_view's job,
+    the one place a visitor is actually about to bid; a homepage visit
+    shouldn't cost the extra query for listings this page barely shows.
+    """
+    live_preview = Listing.objects.filter(status="live").order_by("closing_time").prefetch_related("photos")[:4]
+    return render(request, "listings/home.html", {
+        "live_preview": live_preview,
+        "live_count": Listing.objects.filter(status="live").count(),
+        "sold_count": Listing.objects.filter(status="closed_sold").count(),
+    })
+
+
 def listing_list_view(request):
     # Self-heals any listing whose closing_time has passed but is still
     # marked "live" -- that only used to get fixed by a cron job
