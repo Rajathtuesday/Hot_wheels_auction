@@ -7,7 +7,7 @@
   <div class="card">
     <p class="meta">Status: <span class="status-badge status-{{ existing_account.status }}">{{ existing_account.get_status_display }}</span></p>
     {% if existing_account.status == "created" or existing_account.status == "under_review" %}
-      <p>Razorpay is reviewing what you submitted. This can take a little while — nothing else to do here.</p>
+      <p>Razorpay is reviewing what you submitted. This can take a little while - nothing else to do here.</p>
     {% elif existing_account.status == "activated" %}
       <p>You're all set. Any payment held in escrow for something you sold will release to this account automatically once its hold period ends.</p>
     {% elif existing_account.status == "needs_clarification" %}
@@ -17,7 +17,7 @@
     {% endif %}
   </div>
 {% else %}
-  <p class="section-hint">These details go straight to Razorpay and are never stored on our own servers — we only keep the account reference Razorpay gives back, never your PAN or bank account number.</p>
+  <p class="section-hint">These details go straight to Razorpay and are never stored on our own servers - we only keep the account reference Razorpay gives back, never your PAN or bank account number.</p>
   <div class="card">
     <form method="post">
       {% csrf_token %}

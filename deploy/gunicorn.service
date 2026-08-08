@@ -1,0 +1,49 @@
+# Install at /etc/systemd/system/gunicorn-hotwheels.service, then:
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now gunicorn-hotwheels
+#
+# Assumes the app is checked out at /opt/hotwheels_auction with its venv at
+# /opt/hotwheels_auction/.venv (adjust WorkingDirectory/ExecStart if yours
+# differs) and a dedicated, unprivileged "hotwheels" system user/group --
+# never run the app itself as root:
+#   sudo useradd --system --home /opt/hotwheels_auction --shell /usr/sbin/nologin hotwheels
+#
+# Restart=on-failure is the actual "automatically checks and restarts" part
+# of the ask -- systemd notices the process exit and restarts it within
+# RestartSec, no polling script needed for THAT. deploy/check_services.sh
+# covers a different, real gap this can't: a process that's still running
+# per systemd but has stopped actually responding (hung, not crashed).
+
+[Unit]
+Description=gunicorn -- Hot Wheels Auctions
+After=network.target
+
+[Service]
+Type=simple
+User=hotwheels
+Group=www-data
+WorkingDirectory=/opt/hotwheels_auction
+EnvironmentFile=/opt/hotwheels_auction/.env
+# RuntimeDirectory -> systemd creates/owns /run/gunicorn-hotwheels/ with the
+# right permissions before ExecStart runs, and removes it on stop -- no
+# manual mkdir/chown step needed.
+RuntimeDirectory=gunicorn-hotwheels
+ExecStart=/opt/hotwheels_auction/.venv/bin/gunicorn \
+    hotwheels_auction.wsgi:application \
+    --workers 3 \
+    --bind unix:/run/gunicorn-hotwheels/gunicorn.sock \
+    --access-logfile - \
+    --error-logfile -
+ExecReload=/bin/kill -s HUP $MAINPID
+Restart=on-failure
+RestartSec=3
+
+# Light sandboxing -- the app has no business writing outside its own
+# directory, media uploads (if not using R2), and the runtime socket dir.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/hotwheels_auction/media /run/gunicorn-hotwheels
+
+[Install]
+WantedBy=multi-user.target

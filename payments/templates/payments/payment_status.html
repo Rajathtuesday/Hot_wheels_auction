@@ -23,7 +23,7 @@
     {% if payment.payment_link_url %}
       <p><a href="{{ payment.payment_link_url }}" target="_blank" rel="noopener">Pay now &rarr;</a></p>
     {% else %}
-      <p class="meta">Your payment link is being generated — check back shortly, or watch for an SMS from Razorpay.</p>
+      <p class="meta">Your payment link is being generated - check back shortly, or watch for an SMS from Razorpay.</p>
     {% endif %}
     <p class="section-hint">Pay before {{ payment.payment_window_expires_at|date:"M d, g:i A" }} or this win offers to the next-highest bidder.</p>
   {% elif payment.status == "paid_held" %}
@@ -34,7 +34,7 @@
       <p class="meta">A report has already been submitted for this payment and is awaiting review.</p>
     {% endif %}
   {% elif payment.status == "released" %}
-    <p>Payment complete — released to the seller on {{ payment.released_at|date:"M d, g:i A" }}.</p>
+    <p>Payment complete - released to the seller on {{ payment.released_at|date:"M d, g:i A" }}.</p>
   {% elif payment.status == "refunded" %}
     <p>This payment was refunded.</p>
   {% elif payment.status == "expired" %}
@@ -59,7 +59,7 @@
   {% elif payment.status == "payment_pending" %}
     <p class="meta">Waiting for the buyer to pay.</p>
   {% elif payment.status == "expired" %}
-    <p class="meta">The buyer didn't pay in time — this win was offered to the next bidder.</p>
+    <p class="meta">The buyer didn't pay in time - this win was offered to the next bidder.</p>
   {% endif %}
 {% endif %}
 {% endblock %}

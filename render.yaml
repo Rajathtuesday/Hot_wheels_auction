@@ -125,3 +125,16 @@ services:
     startCommand: "python manage.py release_pending_payouts"
     envVarGroups:
       - hotwheels-shared
+
+  - type: cron
+    name: compress-old-media
+    runtime: python
+    plan: free
+    # Once a day, not every minute like the three above -- storage-cost
+    # housekeeping, nothing a member is waiting on. 03:00 UTC = low-traffic
+    # window for an India-focused audience.
+    schedule: "0 3 * * *"
+    buildCommand: "pip install -r requirements.txt"
+    startCommand: "python manage.py compress_old_media"
+    envVarGroups:
+      - hotwheels-shared

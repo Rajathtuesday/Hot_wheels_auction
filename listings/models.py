@@ -170,6 +170,13 @@ class ListingPhoto(models.Model):
     image = models.ImageField(upload_to="listing_photos/%Y/%m/")
     sort_order = models.PositiveSmallIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
+    # Set once photo_service.compress_for_archive() has re-compressed this
+    # photo at smaller archival settings -- see that function's docstring.
+    # Null means "still at original listing-quality settings," not "never
+    # checked" -- the compress_old_media command only ever touches photos
+    # on an old, closed listing, so a live listing's photos staying null
+    # forever is the normal, expected state, not a gap.
+    compressed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["sort_order", "id"]

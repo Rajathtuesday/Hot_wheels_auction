@@ -915,6 +915,122 @@ class PhotoServiceTests(TestCase):
                 process_uploaded_photo(photo)
 
 
+class CompressForArchiveTests(TestCase):
+    """listings.services.photo_service.compress_for_archive -- storage-cost
+    housekeeping for OLD, ALREADY-STORED photos, distinct from
+    process_uploaded_photo (which sanitizes untrusted input at upload
+    time). This function trusts its input -- it's our own previously
+    re-encoded JPEG, not a fresh upload."""
+
+    def setUp(self):
+        self.seller = _complete_profile(User.objects.create(phone="+919000000260"))
+        MemberStanding.objects.create(user=self.seller)
+        self.listing = Listing.objects.create(
+            seller=self.seller, title="Archive Test Car", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=timezone.now() - timedelta(days=40), status="closed_unsold",
+        )
+
+    def test_shrinks_a_large_photo_and_marks_it_compressed(self):
+        from .services.photo_service import ARCHIVE_MAX_DIMENSION, compress_for_archive
+        photo = ListingPhoto.objects.create(
+            listing=self.listing, image=_fake_photo(size=(ARCHIVE_MAX_DIMENSION + 400, ARCHIVE_MAX_DIMENSION + 400)),
+        )
+
+        result = compress_for_archive(photo)
+
+        self.assertTrue(result)
+        photo.refresh_from_db()
+        self.assertIsNotNone(photo.compressed_at)
+        reopened = Image.open(photo.image)
+        self.assertLessEqual(max(reopened.size), ARCHIVE_MAX_DIMENSION)
+
+    def test_a_photo_already_small_enough_is_left_alone_but_still_marked(self):
+        from .services.photo_service import compress_for_archive
+        photo = ListingPhoto.objects.create(listing=self.listing, image=_fake_photo(size=(100, 100)))
+        original_name = photo.image.name
+
+        result = compress_for_archive(photo)
+
+        self.assertFalse(result)
+        photo.refresh_from_db()
+        self.assertIsNotNone(photo.compressed_at)
+        self.assertEqual(photo.image.name, original_name)
+
+
+class CompressOldMediaCommandTests(TestCase):
+    """The compress_old_media management command -- which photos it
+    actually picks up, and which it deliberately leaves alone."""
+
+    def setUp(self):
+        self.seller = _complete_profile(User.objects.create(phone="+919000000261"))
+        MemberStanding.objects.create(user=self.seller)
+
+    def _listing(self, status, closing_time):
+        return Listing.objects.create(
+            seller=self.seller, title=f"Media Test {status}", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=closing_time, status=status,
+        )
+
+    def test_compresses_a_photo_on_an_old_closed_listing(self):
+        from .services.photo_service import ARCHIVE_MAX_DIMENSION
+        listing = self._listing("closed_unsold", timezone.now() - timedelta(days=40))
+        photo = ListingPhoto.objects.create(
+            listing=listing, image=_fake_photo(size=(ARCHIVE_MAX_DIMENSION + 400, ARCHIVE_MAX_DIMENSION + 400)),
+        )
+
+        call_command("compress_old_media")
+
+        photo.refresh_from_db()
+        self.assertIsNotNone(photo.compressed_at)
+
+    def test_leaves_a_recently_closed_listings_photo_alone(self):
+        listing = self._listing("closed_unsold", timezone.now() - timedelta(days=5))
+        photo = ListingPhoto.objects.create(listing=listing, image=_fake_photo())
+
+        call_command("compress_old_media")
+
+        photo.refresh_from_db()
+        self.assertIsNone(photo.compressed_at)
+
+    def test_leaves_a_live_listings_photo_alone_regardless_of_age(self):
+        listing = Listing.objects.create(
+            seller=self.seller, title="Old But Live", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=timezone.now() + timedelta(days=1), status="live",
+        )
+        photo = ListingPhoto.objects.create(listing=listing, image=_fake_photo())
+
+        call_command("compress_old_media")
+
+        photo.refresh_from_db()
+        self.assertIsNone(photo.compressed_at)
+
+    def test_leaves_a_cancelled_listings_photo_alone(self):
+        """cancelled listings are excluded entirely -- closing_time isn't a
+        reliable age signal there (see the command's own docstring)."""
+        listing = self._listing("cancelled", timezone.now() + timedelta(days=5))
+        photo = ListingPhoto.objects.create(listing=listing, image=_fake_photo())
+
+        call_command("compress_old_media")
+
+        photo.refresh_from_db()
+        self.assertIsNone(photo.compressed_at)
+
+    def test_does_not_recompress_an_already_compressed_photo(self):
+        listing = self._listing("closed_unsold", timezone.now() - timedelta(days=40))
+        photo = ListingPhoto.objects.create(listing=listing, image=_fake_photo())
+        photo.compressed_at = timezone.now() - timedelta(days=1)
+        photo.save(update_fields=["compressed_at"])
+        original_marker = photo.compressed_at
+
+        call_command("compress_old_media")
+
+        photo.refresh_from_db()
+        self.assertEqual(photo.compressed_at, original_marker)
+
+
 class WithdrawListingServiceTests(TestCase):
     """withdraw_listing() and Listing.can_be_withdrawn -- a seller pulling
     their own listing, and only when it's safe to (see the docstrings on

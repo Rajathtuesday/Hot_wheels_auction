@@ -23,6 +23,7 @@ check below.
 import io
 
 from django.core.files.base import ContentFile
+from django.utils import timezone
 from PIL import Image, ImageOps
 
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024  # checked before Pillow ever touches the file
@@ -32,6 +33,14 @@ MAX_INPUT_DIMENSION = 8000  # reject outright, before full decode -- guards agai
 MAX_OUTPUT_DIMENSION = 1600  # long edge after compression -- plenty for a listing photo
 JPEG_QUALITY = 82
 ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP"}
+
+# Archival settings for compress_for_archive() below -- deliberately
+# smaller/lower-quality than the settings above. A closed auction's photos
+# only need to stay recognizable for reference (past-auctions browsing,
+# dispute evidence), not full-resolution -- shrinking them well after the
+# fact is a real, ongoing storage-cost saving, not a one-time cleanup.
+ARCHIVE_MAX_DIMENSION = 800
+ARCHIVE_JPEG_QUALITY = 65
 
 
 class InvalidPhotoError(Exception):
@@ -110,3 +119,43 @@ def process_uploaded_photo(uploaded_file) -> ContentFile:
     original_name = getattr(uploaded_file, "name", "photo") or "photo"
     safe_name = f"{original_name.rsplit('.', 1)[0]}.jpg"
     return ContentFile(buffer.read(), name=safe_name)
+
+
+def compress_for_archive(photo) -> bool:
+    """Re-compress an ALREADY-STORED ListingPhoto at smaller archival
+    settings -- called only by listings.management.commands.compress_old_media,
+    never at upload time. The source file here is our own previously
+    re-encoded JPEG (already went through process_uploaded_photo() once,
+    at upload), not untrusted user input -- so this skips that function's
+    validation/sanitization pass entirely and just does the resize +
+    re-save, then marks compressed_at so a re-run doesn't redo the work.
+
+    Returns False (does nothing) if this photo is already at or below the
+    archival dimension -- a photo uploaded small to begin with doesn't
+    need "compressing" into looking worse for no storage benefit.
+    """
+    photo.image.open()
+    try:
+        image = Image.open(photo.image)
+        image.load()
+    finally:
+        photo.image.close()
+
+    if max(image.size) <= ARCHIVE_MAX_DIMENSION:
+        photo.compressed_at = timezone.now()
+        photo.save(update_fields=["compressed_at"])
+        return False
+
+    image = image.convert("RGB")
+    image.thumbnail((ARCHIVE_MAX_DIMENSION, ARCHIVE_MAX_DIMENSION), Image.Resampling.LANCZOS)
+
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=ARCHIVE_JPEG_QUALITY, optimize=True)
+    buffer.seek(0)
+
+    original_name = photo.image.name.rsplit("/", 1)[-1]
+    safe_name = f"{original_name.rsplit('.', 1)[0]}.jpg"
+    photo.image.save(safe_name, ContentFile(buffer.read()), save=False)
+    photo.compressed_at = timezone.now()
+    photo.save(update_fields=["image", "compressed_at"])
+    return True
