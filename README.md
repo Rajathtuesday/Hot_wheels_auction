@@ -297,7 +297,13 @@ the console, `/admin/auditlog/`) when a webhook doesn't land.
 **Built (MVP):** phone+OTP login with a mandatory second registration step
 (name, email, city, address, pincode — gated centrally by
 `core.middleware.ProfileCompletionMiddleware`, enforced again independently
-in the bid/listing services as defense-in-depth); listings (member
+in the bid/listing services as defense-in-depth), which doubles afterward as
+a self-service "My profile" edit page (same view/form/template, no separate
+edit flow, see `accounts.views.complete_profile_view`'s docstring) —
+including WhatsApp number and UPI ID, both optional; a "My wins" page
+(`listings:my_wins`) showing everything a member has actually won with a
+per-item "next step" link (pay the seller directly in `direct_upi` mode, or
+the live payment status in `escrow` mode); listings (member
 submission with multi-photo upload + client-side previews, sanitized and
 compressed server-side, trusted-seller auto-approval after a clean track
 record, a staff review queue with approve/reject-with-reason, admin

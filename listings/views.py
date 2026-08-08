@@ -234,6 +234,32 @@ def my_listings_view(request):
     return render(request, "listings/my_listings.html", {"listings": listings, "payment_mode": settings.PAYMENT_MODE})
 
 
+@login_required
+def my_wins_view(request):
+    """Everything this member has actually won -- the gap flagged when the
+    payment-status page shipped ("a dedicated my-wins list page... is a
+    nice-to-have, not a gap" -- it stopped being just a nice-to-have once
+    asked for directly). Same shape as my_listings_view above, filtered by
+    winner instead of seller.
+
+    prefetch_related("payments", ...) -- listing.payments.all.0 in the
+    template is the SAME "most recent payment for this listing" idiom
+    _current_payment_for() already uses elsewhere in this file, just
+    prefetched here instead of queried per-row, since this page renders a
+    whole list rather than one listing. Only matters in PAYMENT_MODE=
+    "escrow" -- direct_upi mode never creates a Payment at all, the
+    template branches on payment_mode before ever touching this.
+    """
+    from payments.models import Payment
+    listings = (
+        Listing.objects.filter(winner=request.user, status="closed_sold")
+        .select_related("seller")
+        .prefetch_related("photos", Prefetch("payments", queryset=Payment.objects.order_by("-created_at")))
+        .order_by("-closing_time")
+    )
+    return render(request, "listings/my_wins.html", {"listings": listings, "payment_mode": settings.PAYMENT_MODE})
+
+
 @staff_member_required
 def pending_listings_view(request):
     """The staff-only review queue -- everything still waiting on a human

@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% load listing_extras %}
+{% block title %}My wins{% endblock %}
+{% block content %}
+<h1>My wins</h1>
+{% if not listings %}
+  <p>You haven't won anything yet. <a href="{% url 'listings:list' %}">Browse live auctions</a>.</p>
+{% endif %}
+{% for listing in listings %}
+  <div class="card has-thumb">
+    {% with photo=listing.photos.all.0 %}
+      {% if photo %}
+        <img class="card-thumb" src="{{ photo.image.url }}" alt="{{ listing.title }}" loading="lazy">
+      {% else %}
+        <div class="card-thumb card-thumb-placeholder"></div>
+      {% endif %}
+    {% endwith %}
+    <div class="card-body">
+      <a class="title" href="{% url 'listings:detail' listing.public_id %}">{{ listing.title }}</a>
+      <div class="meta">
+        Won for &#8377;{{ listing.winning_bid_amount }} from {{ listing.seller.display_name }}
+        &middot; closed {{ listing.closing_time|time_with_ms }}
+      </div>
+
+      {% with payment=listing.payments.all.0 %}
+        {% if payment_mode == "direct_upi" %}
+          <p><a href="{% url 'listings:contact_reveal' listing.public_id %}">Pay the seller &rarr;</a></p>
+        {% elif payment %}
+          <p>
+            {% if payment.status == "payment_pending" %}
+              <span class="status-badge status-payment_pending">Action needed</span>
+              <a href="{% url 'payments:status' payment.public_id %}">Pay now &rarr;</a>
+            {% elif payment.status == "paid_held" %}
+              <span class="status-badge status-paid_held">Paid</span>
+              <a href="{% url 'payments:status' payment.public_id %}">View payment status &rarr;</a>
+            {% elif payment.status == "released" %}
+              <span class="status-badge status-released">Complete</span>
+              <a href="{% url 'payments:status' payment.public_id %}">View payment status &rarr;</a>
+            {% else %}
+              <a href="{% url 'payments:status' payment.public_id %}">View payment status &rarr;</a>
+            {% endif %}
+          </p>
+        {% endif %}
+      {% endwith %}
+    </div>
+  </div>
+{% endfor %}
+{% endblock %}

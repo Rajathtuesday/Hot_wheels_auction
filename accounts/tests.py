@@ -197,6 +197,63 @@ class CompleteProfileViewTests(TestCase):
 
         self.assertEqual(res.url, reverse("listings:list"))
 
+    def test_whatsapp_and_upi_id_are_optional(self):
+        """Neither field is in _complete_profile_data() -- the form must
+        still validate without them, since has_complete_profile never
+        checks either one."""
+        res = self.client.post(reverse("accounts:complete_profile"), _complete_profile_data())
+        self.assertEqual(res.status_code, 302)
+
+    def test_can_set_whatsapp_and_upi_id_together_with_the_rest(self):
+        data = {**_complete_profile_data(), "whatsapp_number": "+919876500000", "upi_id": "test@okhdfcbank"}
+
+        self.client.post(reverse("accounts:complete_profile"), data)
+
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.whatsapp_number, "+919876500000")
+        self.assertEqual(self.user.upi_id, "test@okhdfcbank")
+
+    def test_a_malformed_upi_id_is_rejected(self):
+        data = {**_complete_profile_data(), "upi_id": "not a upi id"}
+
+        res = self.client.post(reverse("accounts:complete_profile"), data)
+
+        self.assertEqual(res.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.upi_id, "")
+
+
+class EditExistingProfileViewTests(TestCase):
+    """Once a profile is already complete, accounts:complete_profile
+    doubles as a self-service "edit your profile" page -- same view, same
+    URL, no separate gate re-triggered."""
+
+    def setUp(self):
+        self.user = User.objects.create(phone="+919000000012")
+        for field, value in _complete_profile_data().items():
+            setattr(self.user, field, value)
+        self.user.save()
+        MemberStanding.objects.create(user=self.user)
+        self.client.force_login(self.user)
+
+    def test_shows_the_edit_heading_not_the_registration_one(self):
+        res = self.client.get(reverse("accounts:complete_profile"))
+        self.assertContains(res, "Your profile")
+        self.assertNotContains(res, "Finish setting up your account")
+
+    def test_editing_a_field_saves_and_does_not_re_trigger_the_gate(self):
+        data = {**_complete_profile_data(), "city": "Mumbai"}
+
+        res = self.client.post(reverse("accounts:complete_profile"), data)
+
+        self.assertEqual(res.status_code, 302)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.city, "Mumbai")
+
+    def test_links_to_my_wins(self):
+        res = self.client.get(reverse("accounts:complete_profile"))
+        self.assertContains(res, reverse("listings:my_wins"))
+
 
 class UPIIDFormTests(TestCase):
     def test_valid_upi_id_passes(self):

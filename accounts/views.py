@@ -102,10 +102,14 @@ def verify_otp_view(request):
 def complete_profile_view(request):
     """The "finish registering" page every new member is forced to via
     core.middleware.ProfileCompletionMiddleware before they can use the
-    rest of the site. GET prefills whatever the user has already saved
-    (letting them fix a typo without retyping everything); POST validates
-    and saves, then returns them to wherever they were headed (`?next=`)
-    or the homepage."""
+    rest of the site -- and, once that's already done, the same view/form/
+    template double as a self-service "edit your profile" page (reached
+    via the "My profile" nav link, not forced on anyone). GET prefills
+    whatever the user has already saved (letting them fix a typo without
+    retyping everything); POST validates and saves, then returns them to
+    wherever they were headed (`?next=`) or the homepage. The template
+    reads request.user.has_complete_profile itself to show the right
+    heading/copy for whichever of the two situations this actually is."""
     if request.method == "POST":
         form = CompleteProfileForm(request.POST, instance=request.user)
         if form.is_valid():

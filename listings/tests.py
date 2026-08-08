@@ -195,6 +195,80 @@ class HomepageSortFilterTests(TestCase):
         self.assertLess(content.index("Closing Soon Car"), content.index("Long Term Car"))
 
 
+class MyWinsViewTests(TestCase):
+    """listings:my_wins -- everything a member has actually won, with a
+    per-win "next step" link that depends on settings.PAYMENT_MODE."""
+
+    def setUp(self):
+        self.seller = _complete_profile(User.objects.create(phone="+919000000240"))
+        MemberStanding.objects.create(user=self.seller)
+        self.winner = _complete_profile(User.objects.create(phone="+919000000241"))
+        MemberStanding.objects.create(user=self.winner)
+        self.won = Listing.objects.create(
+            seller=self.seller, title="Won Redline", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=timezone.now() - timedelta(days=1), status="closed_sold",
+            winner=self.winner, winning_bid_amount=Decimal("250"),
+            contact_released_at=timezone.now() - timedelta(days=1),
+        )
+        self.client.force_login(self.winner)
+
+    def test_login_required(self):
+        self.client.logout()
+        res = self.client.get(reverse("listings:my_wins"))
+        self.assertNotEqual(res.status_code, 200)
+
+    def test_shows_a_won_listing(self):
+        res = self.client.get(reverse("listings:my_wins"))
+        self.assertContains(res, "Won Redline")
+        self.assertContains(res, "250")
+
+    def test_a_listing_someone_else_won_does_not_appear(self):
+        bystander = _complete_profile(User.objects.create(phone="+919000000242"))
+        MemberStanding.objects.create(user=bystander)
+        self.client.force_login(bystander)
+
+        res = self.client.get(reverse("listings:my_wins"))
+        self.assertNotContains(res, "Won Redline")
+
+    def test_a_listing_the_user_only_bid_on_but_did_not_win_does_not_appear(self):
+        Listing.objects.create(
+            seller=self.seller, title="Lost This One", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=timezone.now() - timedelta(days=1), status="closed_unsold",
+        )
+        res = self.client.get(reverse("listings:my_wins"))
+        self.assertNotContains(res, "Lost This One")
+
+    def test_direct_upi_mode_shows_a_pay_the_seller_link(self):
+        res = self.client.get(reverse("listings:my_wins"))
+        self.assertContains(res, "Pay the seller")
+        self.assertContains(res, reverse("listings:contact_reveal", args=[self.won.public_id]))
+
+    @override_settings(PAYMENT_MODE="escrow")
+    def test_escrow_mode_shows_pay_now_when_payment_is_pending(self):
+        from payments.models import Payment
+        payment = Payment.objects.create(
+            listing=self.won, winner=self.winner, seller=self.seller,
+            amount_paise=25000, commission_paise=2500, processing_fee_paise=1250, payout_amount_paise=21250,
+            status="payment_pending", payment_window_expires_at=timezone.now() + timedelta(hours=48),
+        )
+        res = self.client.get(reverse("listings:my_wins"))
+        self.assertContains(res, "Pay now")
+        self.assertContains(res, reverse("payments:status", args=[payment.public_id]))
+
+    @override_settings(PAYMENT_MODE="escrow")
+    def test_escrow_mode_shows_complete_when_payment_is_released(self):
+        from payments.models import Payment
+        Payment.objects.create(
+            listing=self.won, winner=self.winner, seller=self.seller,
+            amount_paise=25000, commission_paise=2500, processing_fee_paise=1250, payout_amount_paise=21250,
+            status="released", payment_window_expires_at=timezone.now() + timedelta(hours=48),
+        )
+        res = self.client.get(reverse("listings:my_wins"))
+        self.assertContains(res, "Complete")
+
+
 class ListingViewsTests(TestCase):
     """HTTP-level checks -- unit tests prove the service logic is correct,
     these prove the actual pages render and route correctly, the gap a

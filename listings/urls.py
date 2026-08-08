@@ -9,6 +9,7 @@ urlpatterns = [
     path("", views.listing_list_view, name="list"),
     path("submit/", views.submit_listing_view, name="submit"),
     path("mine/", views.my_listings_view, name="my_listings"),
+    path("wins/", views.my_wins_view, name="my_wins"),
     path("past/", views.past_auctions_view, name="past_auctions"),
     path("review/", views.pending_listings_view, name="pending_review"),
     path("review/<int:pk>/approve/", views.approve_listing_view, name="approve_listing"),

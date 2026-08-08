@@ -20,24 +20,42 @@ class VerifyOTPForm(forms.Form):
 
 
 class CompleteProfileForm(forms.ModelForm):
-    """The one-time "finish registering" form shown by complete_profile_view.
-    Every field here is required for THIS form even though the underlying
-    User model fields stay blank=True -- a user can legitimately exist with
-    them blank (right after phone verification, before this form is ever
-    submitted), but this form is exactly the gate that gets them filled in."""
+    """Both the one-time "finish registering" gate (complete_profile_view,
+    forced by core.middleware.ProfileCompletionMiddleware) AND, once a
+    profile is already complete, the same view/form doubles as a
+    self-service "edit your profile" page -- see that view's docstring.
+
+    whatsapp_number/upi_id are deliberately NOT in OPTIONAL_FIELDS'
+    required set below -- has_complete_profile (the gate this form exists
+    to satisfy) never checks either of them, and upi_id has its own
+    focused, lower-friction lazy-collection form (UPIIDForm/add_upi_id_view)
+    for the moment a seller actually needs it. Including both here too is
+    just about giving someone a way to review/correct everything about
+    their account in one place, not a second mandatory gate."""
+
+    OPTIONAL_FIELDS = {"whatsapp_number", "upi_id"}
 
     class Meta:
         model = User
-        fields = ["first_name", "last_name", "email", "city", "address_line", "pincode"]
+        fields = ["first_name", "last_name", "email", "city", "address_line", "pincode", "whatsapp_number", "upi_id"]
         widgets = {
             "address_line": forms.TextInput(attrs={"placeholder": "House/flat no., street, area"}),
             "pincode": forms.TextInput(attrs={"inputmode": "numeric", "maxlength": "6"}),
+            "whatsapp_number": forms.TextInput(attrs={"placeholder": "+919876543210 (optional, if different from your login number)"}),
+            "upi_id": forms.TextInput(attrs={"placeholder": "yourname@okhdfcbank (optional)"}),
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        for field in self.fields.values():
-            field.required = True
+        for name, field in self.fields.items():
+            if name not in self.OPTIONAL_FIELDS:
+                field.required = True
+
+    def clean_upi_id(self):
+        upi_id = self.cleaned_data["upi_id"].strip()
+        if upi_id and not UPI_ID_RE.match(upi_id):
+            raise forms.ValidationError("Enter a valid UPI ID, e.g. yourname@okhdfcbank.")
+        return upi_id
 
 
 class UPIIDForm(forms.Form):

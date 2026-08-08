@@ -1,8 +1,13 @@
 {% extends "base.html" %}
-{% block title %}Complete your profile{% endblock %}
+{% block title %}{% if user.has_complete_profile %}Your profile{% else %}Complete your profile{% endif %}{% endblock %}
 {% block content %}
-<h1>Finish setting up your account</h1>
-<p class="section-hint">We need these details before you can bid, list, or contact anyone -- winners and sellers exchange this after an auction closes.</p>
+{% if user.has_complete_profile %}
+  <h1>Your profile</h1>
+  <p class="section-hint">Phone: {{ user.phone }} (this is how you log in -- not editable here).</p>
+{% else %}
+  <h1>Finish setting up your account</h1>
+  <p class="section-hint">We need these details before you can bid, list, or contact anyone -- winners and sellers exchange this after an auction closes.</p>
+{% endif %}
 <form method="post" class="form-grid">
   {% csrf_token %}
   {{ form.non_field_errors }}
@@ -12,9 +17,14 @@
   <p class="full"><label for="{{ form.address_line.id_for_label }}">Address <span class="req">*</span></label>{{ form.address_line }}{{ form.address_line.errors }}</p>
   <p><label for="{{ form.city.id_for_label }}">City <span class="req">*</span></label>{{ form.city }}{{ form.city.errors }}</p>
   <p><label for="{{ form.pincode.id_for_label }}">Pincode <span class="req">*</span></label>{{ form.pincode }}{{ form.pincode.errors }}</p>
+  <p><label for="{{ form.whatsapp_number.id_for_label }}">WhatsApp number</label>{{ form.whatsapp_number }}{{ form.whatsapp_number.errors }}</p>
+  <p><label for="{{ form.upi_id.id_for_label }}">UPI ID</label>{{ form.upi_id }}{{ form.upi_id.errors }}</p>
   <p class="full">
     <input type="hidden" name="next" value="{{ next }}">
-    <button type="submit">Save and continue</button>
+    <button type="submit">{% if user.has_complete_profile %}Save changes{% else %}Save and continue{% endif %}</button>
   </p>
 </form>
+{% if user.has_complete_profile %}
+  <p class="section-hint"><a href="{% url 'listings:my_wins' %}">See what you've won &rarr;</a></p>
+{% endif %}
 {% endblock %}
