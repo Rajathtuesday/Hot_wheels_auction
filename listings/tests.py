@@ -513,6 +513,20 @@ class CloseExpiredListingsTests(TestCase):
         from payments.models import Payment
         self.assertFalse(Payment.objects.filter(listing=listing).exists())
 
+    def test_notifies_both_the_winner_and_the_seller(self):
+        """Independent of PAYMENT_MODE -- "you won"/"it sold" is true
+        regardless of how payment ends up happening."""
+        from unittest.mock import patch
+        listing = self._listing(closing_time=timezone.now() - timedelta(minutes=1))
+        Bid.objects.create(listing=listing, bidder=self.bidder, amount=Decimal("550"))
+
+        with patch("core.services.whatsapp_client.send_win_notification") as mock_win, \
+             patch("core.services.whatsapp_client.send_sale_notification") as mock_sale:
+            call_command("close_expired_listings")
+
+        mock_win.assert_called_once_with(self.bidder.phone, listing_title=listing.title, amount="550.00")
+        mock_sale.assert_called_once_with(self.seller.phone, listing_title=listing.title, amount="550.00")
+
     @override_settings(PAYMENT_MODE="escrow")
     def test_closes_a_due_listing_with_a_winner_in_escrow_mode(self):
         """Same close, under PAYMENT_MODE="escrow" -- contact is NOT

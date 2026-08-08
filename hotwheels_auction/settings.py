@@ -77,6 +77,10 @@ TURNSTILE_SECRET_KEY = os.environ.get("TURNSTILE_SECRET_KEY", "")
 WHATSAPP_ACCESS_TOKEN = os.environ.get("WHATSAPP_ACCESS_TOKEN", "")
 WHATSAPP_PHONE_NUMBER_ID = os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "")
 WHATSAPP_OTP_TEMPLATE_NAME = os.environ.get("WHATSAPP_OTP_TEMPLATE_NAME", "otp_login")
+# UTILITY-category templates (transactional, tied to a specific auction --
+# not AUTHENTICATION like the OTP one above, and not MARKETING either).
+WHATSAPP_WIN_TEMPLATE_NAME = os.environ.get("WHATSAPP_WIN_TEMPLATE_NAME", "auction_won")
+WHATSAPP_SALE_TEMPLATE_NAME = os.environ.get("WHATSAPP_SALE_TEMPLATE_NAME", "auction_sold")
 
 # =====================================================
 # RAZORPAY (Phase 2 -- payments/escrow, not wired into any app yet, just

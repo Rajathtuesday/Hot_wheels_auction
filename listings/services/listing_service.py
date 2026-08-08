@@ -277,6 +277,18 @@ def close_listing_if_due(*, listing_id: int) -> str | None:
         # this is what lets real testing continue without waiting on it.
         listing.contact_released_at = timezone.now()
         listing.save(update_fields=["contact_released_at"])
+
+    # Announce the win to both sides -- independent of PAYMENT_MODE, since
+    # "you won" is true regardless of how payment ends up happening. Also
+    # outside the lock, same reasoning as the branch above: a WhatsApp API
+    # call must never run while holding the Listing row lock. A failed
+    # send (no WhatsApp credentials configured yet, network error, ...)
+    # only logs -- it must never stop the close itself from completing,
+    # the win is already recorded regardless of whether anyone got told.
+    from core.services.whatsapp_client import send_sale_notification, send_win_notification
+    amount = str(listing.winning_bid_amount)
+    send_win_notification(winning_bid.bidder.phone, listing_title=listing.title, amount=amount)
+    send_sale_notification(listing.seller.phone, listing_title=listing.title, amount=amount)
     return "closed_sold"
 
 

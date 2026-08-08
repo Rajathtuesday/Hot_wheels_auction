@@ -4,7 +4,7 @@ from django.conf import settings
 from django.template import Context, Template
 from django.test import TestCase, override_settings
 
-from core.services.whatsapp_client import send_whatsapp_otp
+from core.services.whatsapp_client import send_sale_notification, send_whatsapp_otp, send_win_notification
 from core.templatetags.upi_qr import build_upi_uri, upi_qr_code
 
 
@@ -104,4 +104,38 @@ class UpiQrCodeTagTests(TestCase):
     def test_falls_back_to_the_upi_id_as_payee_name_when_none_given(self):
         uri = build_upi_uri("seller@okhdfcbank", "420.00")
         self.assertIn("pn=seller%40okhdfcbank", uri)
+
+
+class WinAndSaleNotificationTests(TestCase):
+    """send_win_notification/send_sale_notification -- announced the
+    moment a listing closes sold (listings.services.listing_service.close_listing_if_due),
+    independent of PAYMENT_MODE. Share _send_template_message with
+    send_whatsapp_otp, just a different template + parameters."""
+
+    @override_settings(DEBUG=True)
+    def test_debug_mode_never_makes_a_real_call_for_either(self):
+        with patch("core.services.whatsapp_client.requests.post") as mock_post:
+            won = send_win_notification("+919876543210", listing_title="Twin Mill", amount="500")
+            sold = send_sale_notification("+919876543211", listing_title="Twin Mill", amount="500")
+
+        self.assertTrue(won)
+        self.assertTrue(sold)
+        mock_post.assert_not_called()
+
+    @override_settings(DEBUG=False, WHATSAPP_ACCESS_TOKEN="test-token", WHATSAPP_PHONE_NUMBER_ID="123", WHATSAPP_WIN_TEMPLATE_NAME="auction_won")
+    def test_win_notification_sends_the_title_and_amount_as_template_parameters(self):
+        with patch("core.services.whatsapp_client.requests.post") as mock_post:
+            mock_post.return_value.raise_for_status.return_value = None
+            send_win_notification("+919876543210", listing_title="Twin Mill", amount="500")
+
+        _, kwargs = mock_post.call_args
+        self.assertEqual(kwargs["json"]["template"]["name"], "auction_won")
+        params = kwargs["json"]["template"]["components"][0]["parameters"]
+        self.assertEqual(params[0]["text"], "Twin Mill")
+        self.assertEqual(params[1]["text"], "500")
+
+    @override_settings(DEBUG=False, WHATSAPP_ACCESS_TOKEN="", WHATSAPP_PHONE_NUMBER_ID="")
+    def test_returns_false_with_no_credentials_configured(self):
+        result = send_sale_notification("+919876543210", listing_title="Twin Mill", amount="500")
+        self.assertFalse(result)
 

@@ -1,27 +1,30 @@
 # core/services/whatsapp_client.py
 """
-OTP delivery via Meta's WhatsApp Cloud API, called directly -- not through a BSP
-reseller (Gupshup/MSG91/Twilio all just wrap this same underlying API). Raw
-`requests`, no SDK, same house style as turnstile_client.py/razorpay_client.py.
+Outbound WhatsApp messages via Meta's WhatsApp Cloud API, called directly -- not
+through a BSP reseller (Gupshup/MSG91/Twilio all just wrap this same underlying
+API). Raw `requests`, no SDK, same house style as turnstile_client.py/razorpay_client.py.
 
 Requires, before any real message can send:
   1. A Meta Business Account + WhatsApp Business Platform access (the "Meta API
      registration" this was built ahead of -- see WHATSAPP_* in settings.py, all
      blank until that's done).
-  2. An APPROVED message template in the AUTHENTICATION category. WhatsApp does not
-     allow free-form text for OTP messages -- every send references a pre-approved
-     template by name (WHATSAPP_OTP_TEMPLATE_NAME), with the code passed as a
-     template parameter, not composed here.
+  2. An APPROVED message template for each thing this sends -- WhatsApp does not
+     allow free-form business-initiated text at all -- every send references a
+     pre-approved template by name, with the actual content passed as template
+     parameters, never composed here. See WHATSAPP_*_TEMPLATE_NAME in settings.py,
+     one per template: OTP (AUTHENTICATION category), win/sale notifications
+     (UTILITY category -- transactional, tied to a specific auction, not a
+     marketing message).
 
-Same DEBUG-console pattern as core.services.sms_client -- the whole register/login
-flow stays fully testable, at zero cost, with no WhatsApp credentials configured at
-all, exactly like SMS already was.
+Same DEBUG-console pattern as core.services.sms_client used to -- the whole
+register/login/close flow stays fully testable, at zero cost, with no WhatsApp
+credentials configured at all.
 
-The exact template payload shape below (particularly the "button" component, used
-for WhatsApp's one-tap autofill on Android) is a best-effort against Meta's public
-Cloud API docs, not yet exercised against a real approved template -- verify against
-https://developers.facebook.com/docs/whatsapp/cloud-api/guides/send-message-templates
-before the first real send. Meta has changed authentication-template requirements
+The exact template payload shapes below (particularly the OTP button component,
+used for WhatsApp's one-tap autofill on Android) are a best-effort against Meta's
+public Cloud API docs, not yet exercised against a real approved template -- verify
+against https://developers.facebook.com/docs/whatsapp/cloud-api/guides/send-message-templates
+before the first real send of each one. Meta has changed template requirements
 before; don't treat this as more certain than it is.
 """
 import logging
@@ -32,6 +35,39 @@ from django.conf import settings
 logger = logging.getLogger("hotwheels_auction.core")
 
 GRAPH_API_VERSION = "v21.0"
+
+
+def _send_template_message(phone: str, template_name: str, components: list, *, log_label: str) -> bool:
+    """Shared plumbing behind every WhatsApp send in this module -- one
+    Graph API call, one auth header, one DEBUG/credentials/error-handling
+    shape. `components` is Meta's own template-components structure
+    (body/button parameter lists), built by each caller below since the
+    parameters differ per template."""
+    if settings.DEBUG:
+        logger.info("[DEV WHATSAPP %s to %s] template=%s components=%s", log_label, phone, template_name, components)
+        return True
+
+    if not (settings.WHATSAPP_ACCESS_TOKEN and settings.WHATSAPP_PHONE_NUMBER_ID):
+        logger.error("No WhatsApp Business API credentials configured -- %s to %s NOT sent", log_label, phone)
+        return False
+
+    url = f"https://graph.facebook.com/{GRAPH_API_VERSION}/{settings.WHATSAPP_PHONE_NUMBER_ID}/messages"
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": phone.lstrip("+"),
+        "type": "template",
+        "template": {"name": template_name, "language": {"code": "en_US"}, "components": components},
+    }
+    try:
+        response = requests.post(
+            url, json=payload, timeout=15,
+            headers={"Authorization": f"Bearer {settings.WHATSAPP_ACCESS_TOKEN}"},
+        )
+        response.raise_for_status()
+        return True
+    except requests.RequestException as e:
+        logger.error("WhatsApp %s send to %s failed: %s", log_label, phone, e)
+        return False
 
 
 def send_whatsapp_otp(phone: str, code: str) -> bool:
@@ -49,37 +85,31 @@ def send_whatsapp_otp(phone: str, code: str) -> bool:
         successfully; False otherwise -- callers (see accounts.services.otp_service)
         should treat a False return as "the OTP didn't actually go out."
     """
-    if settings.DEBUG:
-        logger.info("[DEV WHATSAPP OTP to %s] code: %s", phone, code)
-        return True
+    components = [
+        {"type": "body", "parameters": [{"type": "text", "text": code}]},
+        # One-tap autofill on Android -- the button's own parameter must
+        # repeat the code (Meta's template spec, not this function's choice).
+        {"type": "button", "sub_type": "url", "index": "0", "parameters": [{"type": "text", "text": code}]},
+    ]
+    return _send_template_message(phone, settings.WHATSAPP_OTP_TEMPLATE_NAME, components, log_label="OTP")
 
-    if not (settings.WHATSAPP_ACCESS_TOKEN and settings.WHATSAPP_PHONE_NUMBER_ID):
-        logger.error("No WhatsApp Business API credentials configured -- OTP to %s NOT sent", phone)
-        return False
 
-    url = f"https://graph.facebook.com/{GRAPH_API_VERSION}/{settings.WHATSAPP_PHONE_NUMBER_ID}/messages"
-    payload = {
-        "messaging_product": "whatsapp",
-        "to": phone.lstrip("+"),
-        "type": "template",
-        "template": {
-            "name": settings.WHATSAPP_OTP_TEMPLATE_NAME,
-            "language": {"code": "en_US"},
-            "components": [
-                {"type": "body", "parameters": [{"type": "text", "text": code}]},
-                # One-tap autofill on Android -- the button's own parameter must
-                # repeat the code (Meta's template spec, not this function's choice).
-                {"type": "button", "sub_type": "url", "index": "0", "parameters": [{"type": "text", "text": code}]},
-            ],
-        },
-    }
-    try:
-        response = requests.post(
-            url, json=payload, timeout=15,
-            headers={"Authorization": f"Bearer {settings.WHATSAPP_ACCESS_TOKEN}"},
-        )
-        response.raise_for_status()
-        return True
-    except requests.RequestException as e:
-        logger.error("WhatsApp OTP send to %s failed: %s", phone, e)
-        return False
+def send_win_notification(phone: str, *, listing_title: str, amount: str) -> bool:
+    """Tell the winning bidder they won, the moment a listing closes sold
+    -- see listings.services.listing_service.close_listing_if_due, called
+    outside its row lock like every other external call in this project.
+    Template parameter order (title, then amount) must match whatever the
+    approved WHATSAPP_WIN_TEMPLATE_NAME template actually expects."""
+    components = [{"type": "body", "parameters": [
+        {"type": "text", "text": listing_title}, {"type": "text", "text": amount},
+    ]}]
+    return _send_template_message(phone, settings.WHATSAPP_WIN_TEMPLATE_NAME, components, log_label="WIN NOTIFICATION")
+
+
+def send_sale_notification(phone: str, *, listing_title: str, amount: str) -> bool:
+    """Tell the seller their listing sold, the moment it closes -- same
+    trigger point as send_win_notification above, just the other party."""
+    components = [{"type": "body", "parameters": [
+        {"type": "text", "text": listing_title}, {"type": "text", "text": amount},
+    ]}]
+    return _send_template_message(phone, settings.WHATSAPP_SALE_TEMPLATE_NAME, components, log_label="SALE NOTIFICATION")
