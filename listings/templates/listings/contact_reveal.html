@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load upi_qr %}
 {% block title %}Contact details{% endblock %}
 {% block content %}
 <h1>{{ listing.title }} — sold for ₹{{ listing.winning_bid_amount }}</h1>
@@ -10,6 +11,8 @@
     <div class="meta">Pay the seller</div>
     {% if counterpart.upi_id %}
       <p><strong>{{ counterpart.upi_id }}</strong></p>
+      <img class="upi-qr" src="{% upi_qr_code counterpart.upi_id listing.winning_bid_amount counterpart.get_full_name %}" alt="Scan to pay {{ counterpart.upi_id }} via UPI" width="200" height="200">
+      <p class="section-hint">Scan with any UPI app (Google Pay, PhonePe, Paytm, BHIM...) to pay &#8377;{{ listing.winning_bid_amount }} directly -- the amount is already filled in.</p>
     {% else %}
       <p class="section-hint">The seller hasn't added a UPI ID yet — use the contact info below to arrange payment directly.</p>
     {% endif %}

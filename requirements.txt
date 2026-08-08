@@ -3,6 +3,7 @@ boto3==1.43.67
 botocore==1.43.67
 certifi==2026.7.22
 charset-normalizer==3.4.9
+colorama==0.4.6
 dj-database-url==3.1.2
 Django==5.0.14
 django-ratelimit==4.1.0
@@ -25,6 +26,9 @@ pillow==12.3.0
 psycopg2-binary==2.9.12
 python-dateutil==2.9.0.post0
 python-dotenv==1.2.2
+# UPI payment QR codes on the contact-reveal page (direct_upi payment mode)
+# -- generated server-side and embedded as base64, no external QR API.
+qrcode==8.2
 requests==2.34.2
 s3transfer==0.19.2
 six==1.17.0

@@ -436,6 +436,8 @@ class ListingViewsTests(TestCase):
         self.client.force_login(winner)
         res = self.client.get(reverse("listings:contact_reveal", args=[self.listing.public_id]))
         self.assertContains(res, "seller@okhdfcbank")
+        self.assertContains(res, 'class="upi-qr"')
+        self.assertContains(res, "data:image/png;base64,")
 
     def test_contact_reveal_shows_a_fallback_note_when_the_seller_has_no_upi_id_yet(self):
         winner = _complete_profile(User.objects.create(phone="+919000000004"))

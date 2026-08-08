@@ -94,6 +94,8 @@ h2 { font-family: var(--display); font-weight: 600; font-size: 1.3rem; margin: v
 .card-thumb { width: clamp(44px, 17vw, 80px); aspect-ratio: 1 / 1; flex-shrink: 0; object-fit: cover; border-radius: var(--radius); background: var(--surface-2); border: 1px solid var(--border); }
 .card-thumb-placeholder { display: flex; }
 
+.upi-qr { display: block; width: 200px; height: 200px; max-width: 100%; border: 1px solid var(--border); border-radius: var(--radius); padding: var(--sp-3); background: #fff; margin: var(--sp-2) 0; }
+
 .status-badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: .68rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
 .status-badge.status-live { background: var(--success-bg); color: var(--success); }
 .status-badge.status-closed_sold { background: var(--success-bg); color: var(--success); }

@@ -5,6 +5,7 @@ from django.template import Context, Template
 from django.test import TestCase, override_settings
 
 from core.services.whatsapp_client import send_whatsapp_otp
+from core.templatetags.upi_qr import build_upi_uri, upi_qr_code
 
 
 class CachebustStaticTagTests(TestCase):
@@ -76,3 +77,31 @@ class SendWhatsappOTPTests(TestCase):
             result = send_whatsapp_otp("+919876543210", "123456")
 
         self.assertFalse(result)
+
+
+class UpiQrCodeTagTests(TestCase):
+    """core.templatetags.upi_qr.upi_qr_code -- the scannable UPI payment
+    QR on the contact-reveal page (direct_upi mode). Generated server-side,
+    embedded as base64, never round-trips through a third-party QR API."""
+
+    def test_returns_a_png_data_uri_for_a_valid_upi_id(self):
+        result = upi_qr_code("seller@okhdfcbank", "420.00", "Seller Name")
+        self.assertTrue(result.startswith("data:image/png;base64,"))
+        self.assertGreater(len(result), len("data:image/png;base64,"))
+
+    def test_returns_empty_string_when_no_upi_id(self):
+        self.assertEqual(upi_qr_code("", "420.00"), "")
+        self.assertEqual(upi_qr_code(None, "420.00"), "")
+
+    def test_encodes_the_upi_id_and_amount_into_the_underlying_uri(self):
+        uri = build_upi_uri("seller@okhdfcbank", "420.00", "Seller Name")
+        self.assertTrue(uri.startswith("upi://pay?"))
+        self.assertIn("pa=seller%40okhdfcbank", uri)
+        self.assertIn("am=420.00", uri)
+        self.assertIn("pn=Seller%20Name", uri)
+        self.assertIn("cu=INR", uri)
+
+    def test_falls_back_to_the_upi_id_as_payee_name_when_none_given(self):
+        uri = build_upi_uri("seller@okhdfcbank", "420.00")
+        self.assertIn("pn=seller%40okhdfcbank", uri)
+
