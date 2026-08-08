@@ -2,6 +2,11 @@
 {% block title %}Live auctions{% endblock %}
 {% block content %}
 <h1>Live auctions</h1>
+<p class="section-hint">
+  <a href="?sort=closing_soon"{% if sort == "closing_soon" %} class="active-filter"{% endif %}>Closing soon</a>
+  &middot;
+  <a href="?sort=long_term"{% if sort == "long_term" %} class="active-filter"{% endif %}>Long term</a>
+</p>
 {% if not listings %}
   <p>No live listings right now.</p>
 {% endif %}

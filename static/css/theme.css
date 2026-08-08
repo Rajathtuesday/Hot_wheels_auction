@@ -38,6 +38,7 @@ header.site nav a:hover { color: var(--primary); }
 .nav-toggle { display: none; background: none; border: none; font-size: 1.3rem; cursor: pointer; color: var(--text); padding: var(--sp-2) var(--sp-3); margin: calc(var(--sp-2) * -1) calc(var(--sp-3) * -1); line-height: 1; }
 
 h1 { font-size: 1.4rem; margin: 0 0 var(--sp-3); }
+.active-filter { color: var(--primary); font-weight: 600; text-decoration: none; }
 h2 { font-size: 1.1rem; margin: var(--sp-5) 0 var(--sp-2); }
 .section-hint { color: var(--muted); font-size: .85rem; margin: -6px 0 var(--sp-3); }
 

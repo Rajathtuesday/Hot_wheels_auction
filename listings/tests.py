@@ -161,6 +161,40 @@ class ListingServiceTests(TestCase):
         self.assertEqual(Listing.objects.count(), 0)
 
 
+class HomepageSortFilterTests(TestCase):
+    """listings:list's ?sort= filter -- "Closing soon" (default) vs.
+    "Long term". See listing_list_view's own comment for the reasoning."""
+
+    def setUp(self):
+        self.seller = _complete_profile(User.objects.create(phone="+919000000230"))
+        MemberStanding.objects.create(user=self.seller)
+        self.soon = Listing.objects.create(
+            seller=self.seller, title="Closing Soon Car", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=timezone.now() + timedelta(hours=1), status="live",
+        )
+        self.later = Listing.objects.create(
+            seller=self.seller, title="Long Term Car", description="d", condition="moc",
+            starting_price=Decimal("100"), min_increment=Decimal("10"),
+            closing_time=timezone.now() + timedelta(days=10), status="live",
+        )
+
+    def test_default_sort_shows_the_soonest_closing_listing_first(self):
+        res = self.client.get(reverse("listings:list"))
+        content = res.content.decode()
+        self.assertLess(content.index("Closing Soon Car"), content.index("Long Term Car"))
+
+    def test_long_term_sort_shows_the_furthest_closing_listing_first(self):
+        res = self.client.get(reverse("listings:list"), {"sort": "long_term"})
+        content = res.content.decode()
+        self.assertLess(content.index("Long Term Car"), content.index("Closing Soon Car"))
+
+    def test_an_unrecognized_sort_value_falls_back_to_the_default(self):
+        res = self.client.get(reverse("listings:list"), {"sort": "nonsense"})
+        content = res.content.decode()
+        self.assertLess(content.index("Closing Soon Car"), content.index("Long Term Car"))
+
+
 class ListingViewsTests(TestCase):
     """HTTP-level checks -- unit tests prove the service logic is correct,
     these prove the actual pages render and route correctly, the gap a
@@ -1469,6 +1503,20 @@ class PastAuctionsViewTests(TestCase):
         res = self._get()
         self.assertNotContains(res, f"Ref #{self.sold.id}")
         self.assertContains(res, self.sold.confirmation_code)
+
+    def test_does_not_show_bid_history_inline_but_links_to_the_detail_page(self):
+        """Bid history moved off this list page onto the listing's own
+        detail page (clicking the card) -- too much weight per card to
+        render inline for every closed auction on one page."""
+        res = self._get()
+        self.assertNotContains(res, "Placed at")
+        self.assertContains(res, "View full bid history")
+        self.assertContains(res, reverse("listings:detail", args=[self.sold.public_id]))
+
+    def test_the_detail_page_still_shows_the_full_bid_history_for_a_closed_listing(self):
+        res = self.client.get(reverse("listings:detail", args=[self.sold.public_id]))
+        self.assertContains(res, "150")
+        self.assertContains(res, self.winner.display_name)
 
     def test_a_live_listing_does_not_appear(self):
         Listing.objects.create(

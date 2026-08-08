@@ -60,13 +60,27 @@ def listing_list_view(request):
     # photo as a thumbnail (listing.photos.all.0). ListingPhoto.Meta already
     # orders by (sort_order, id), so .all() in the template reuses this
     # single prefetched query per listing instead of one query per row.
-    listings = Listing.objects.filter(status="live").order_by("closing_time").prefetch_related("photos")
-    return render(request, "listings/listing_list.html", {"listings": listings})
+    #
+    # ?sort=closing_soon (default) -- soonest closing_time first, so
+    # whatever's about to end is what a visitor sees first, the same
+    # ordering this page has always used. ?sort=long_term flips it --
+    # newest/most time-remaining first, for someone who'd rather browse
+    # what's freshly listed than what's about to disappear. Anything else
+    # in ?sort= just falls back to the default rather than erroring.
+    sort = request.GET.get("sort", "closing_soon")
+    order = "-closing_time" if sort == "long_term" else "closing_time"
+    listings = Listing.objects.filter(status="live").order_by(order).prefetch_related("photos")
+    return render(request, "listings/listing_list.html", {"listings": listings, "sort": sort})
 
 
 def past_auctions_view(request):
-    """Public results page -- anyone can browse/search closed auctions,
-    what sold and for how much, and the full bid history behind each one.
+    """Public results page -- anyone can browse/search closed auctions and
+    see what sold and for how much. The full bid history behind a specific
+    auction lives on that listing's own detail page (listings:detail,
+    reached by clicking the card) -- deliberately NOT shown inline here
+    anymore: with potentially many closed auctions on one page, a full bid
+    table per card was a lot of weight to render (and to scroll past) for
+    something most visitors browsing the list never actually need to see.
 
     Two deliberate differences from closed_listings_view (the staff-only
     equivalent this is otherwise a close cousin of):
@@ -92,10 +106,7 @@ def past_auctions_view(request):
     listings = (
         Listing.objects.filter(status__in=["closed_sold", "closed_unsold"])
         .select_related("seller", "winner")
-        .prefetch_related(
-            "photos",
-            Prefetch("bids", queryset=Bid.objects.select_related("bidder").order_by("-amount", "created_at")),
-        )
+        .prefetch_related("photos")
         .order_by("-closing_time")
     )
 

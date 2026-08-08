@@ -41,25 +41,7 @@
         {% endif %}
         &middot; Code: {{ listing.confirmation_code }}
       </div>
-
-      {% with bids=listing.bids.all %}
-        {% if bids %}
-          <div class="table-scroll">
-          <table class="bids">
-            <thead><tr><th>Amount</th><th>Bidder</th><th>Placed at</th></tr></thead>
-            {% for bid in bids %}
-              <tr{% if forloop.first and listing.status == "closed_sold" %} class="winning-bid"{% endif %}>
-                <td>&#8377;{{ bid.amount }}{% if forloop.first and listing.status == "closed_sold" %} <span class="status-badge status-closed_sold">Winner</span>{% endif %}</td>
-                <td>{{ bid.bidder.display_name }}</td>
-                <td>{{ bid.created_at|time_with_ms }}</td>
-              </tr>
-            {% endfor %}
-          </table>
-          </div>
-        {% else %}
-          <p class="section-hint">No bids were placed.</p>
-        {% endif %}
-      {% endwith %}
+      <p class="section-hint"><a href="{% url 'listings:detail' listing.public_id %}">View full bid history &rarr;</a></p>
     </div>
   </div>
 {% endfor %}
