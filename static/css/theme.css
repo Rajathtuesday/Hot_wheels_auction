@@ -2,51 +2,88 @@
    Every color/spacing/font decision lives here as a CSS custom property.
    When the client's real 2D design arrives, only this file (and maybe
    template markup, never the view/model/service logic) needs to change.
-   Deliberately minimalistic for now -- no design investment yet, on purpose. */
+
+   Direction: a clean, confident marketplace -- crisp cards, generous
+   whitespace, built for scanning many listings fast -- with a little
+   collector-auction warmth (a considered burnt-orange accent, a serif
+   display face for headings) rather than sterile SaaS-grey. */
 
 :root {
-  --bg: #ffffff;
-  --surface: #f7f7f7;
-  --surface-2: #ececec;
-  --border: #ddd;
-  --text: #222;
-  --muted: #777;
-  --primary: #d9480f;
-  --primary-dark: #b53d0c;
-  --danger: #c0392b;
+  /* Warm neutrals, not cold greys -- a pure #fff/#000/#ccc palette reads
+     as unconsidered; a slight warm bias reads as chosen. */
+  --bg: #fbfaf8;
+  --surface: #ffffff;
+  --surface-2: #f2efe9;
+  --border: #e6e1d8;
+  --text: #1c1a16;
+  --muted: #7c7568;
+
+  /* Burnt orange -- a nod to the flame-and-track Hot Wheels palette,
+     pulled toward something a real auction house would actually use,
+     not toy-aisle bright. */
+  --primary: #c2410c;
+  --primary-dark: #9a3412;
+  --primary-soft: #fbead9;
+
+  --ink: #17140f;   /* header/footer band -- near-black, warm */
+  --ink-soft: #ada597;
+
+  --danger: #b3261e;
   --danger-bg: #fbeae8;
-  --success: #2e7d32;
-  --success-bg: #eaf5ea;
-  --radius: 6px;
-  --radius-lg: 10px;
-  --shadow: 0 1px 2px rgba(0, 0, 0, .06), 0 1px 8px rgba(0, 0, 0, .04);
-  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --success: #16653d;
+  --success-bg: #e9f5ee;
+
+  --radius: 8px;
+  --radius-lg: 14px;
+  --shadow: 0 1px 2px rgba(28, 26, 22, .05), 0 6px 20px -4px rgba(28, 26, 22, .08);
+  --shadow-lift: 0 2px 4px rgba(28, 26, 22, .06), 0 12px 28px -8px rgba(28, 26, 22, .14);
+
+  --display: "Fraunces", Georgia, "Iowan Old Style", serif;
+  --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+
   /* Spacing scale -- everything below is built from these, not one-off px values */
   --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px; --sp-7: 48px;
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; font-family: var(--font); background: var(--bg); color: var(--text); line-height: 1.5; }
-.wrap { max-width: 720px; margin: 0 auto; padding: var(--sp-5) var(--sp-4) 80px; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; font-family: var(--font); background: var(--bg); color: var(--text); line-height: 1.55; -webkit-font-smoothing: antialiased; }
+.wrap { max-width: 760px; margin: 0 auto; padding: var(--sp-6) var(--sp-4) 96px; }
+a { color: var(--primary); }
 
-header.site { border-bottom: 1px solid var(--border); padding: var(--sp-3) var(--sp-4); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
-header.site a.brand { font-weight: 700; color: var(--text); text-decoration: none; }
+header.site {
+  background: var(--ink);
+  padding: var(--sp-4) var(--sp-5);
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--sp-2);
+}
+header.site a.brand {
+  font-family: var(--display);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 1.35rem;
+  letter-spacing: .01em;
+  color: #fff;
+  text-decoration: none;
+}
+header.site a.brand:hover { color: var(--primary-soft); }
 header.site nav { display: flex; align-items: center; }
-header.site nav a { color: var(--muted); text-decoration: none; margin-left: var(--sp-4); font-size: .9rem; }
-header.site nav a:hover { color: var(--primary); }
-.nav-toggle { display: none; background: none; border: none; font-size: 1.3rem; cursor: pointer; color: var(--text); padding: var(--sp-2) var(--sp-3); margin: calc(var(--sp-2) * -1) calc(var(--sp-3) * -1); line-height: 1; }
+header.site nav a { color: #cfc9bd; text-decoration: none; margin-left: var(--sp-5); font-size: .88rem; font-weight: 500; transition: color .15s ease; }
+header.site nav a:hover { color: #fff; }
+.nav-toggle { display: none; background: none; border: none; font-size: 1.3rem; cursor: pointer; color: #fff; padding: var(--sp-2) var(--sp-3); margin: calc(var(--sp-2) * -1) calc(var(--sp-3) * -1); line-height: 1; }
 
-h1 { font-size: 1.4rem; margin: 0 0 var(--sp-3); }
-.active-filter { color: var(--primary); font-weight: 600; text-decoration: none; }
-h2 { font-size: 1.1rem; margin: var(--sp-5) 0 var(--sp-2); }
-.section-hint { color: var(--muted); font-size: .85rem; margin: -6px 0 var(--sp-3); }
+h1 { font-family: var(--display); font-weight: 600; font-size: 1.9rem; letter-spacing: -.01em; margin: 0 0 var(--sp-3); text-wrap: balance; }
+h2 { font-family: var(--display); font-weight: 600; font-size: 1.3rem; margin: var(--sp-6) 0 var(--sp-3); text-wrap: balance; }
+.active-filter { color: var(--primary); font-weight: 700; text-decoration: none; }
+.section-hint { color: var(--muted); font-size: .87rem; margin: -8px 0 var(--sp-4); }
 
-.card { border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--sp-4); margin-bottom: var(--sp-3); background: var(--surface); box-shadow: var(--shadow); }
-.card a.title { font-weight: 600; color: var(--text); text-decoration: none; }
+.card { border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--sp-5); margin-bottom: var(--sp-3); background: var(--surface); box-shadow: var(--shadow); transition: box-shadow .15s ease, border-color .15s ease; }
+.card:has(a.title:hover) { box-shadow: var(--shadow-lift); border-color: #d8d0c0; }
+.card a.title { font-family: var(--display); font-weight: 600; font-size: 1.08rem; color: var(--text); text-decoration: none; display: inline-block; margin-bottom: 2px; }
+.card a.title:hover { color: var(--primary); }
 .card .meta { color: var(--muted); font-size: .85rem; margin-top: var(--sp-1); }
 
-.card.has-thumb { display: flex; gap: var(--sp-3); align-items: flex-start; }
+.card.has-thumb { display: flex; gap: var(--sp-4); align-items: flex-start; }
 .card.has-thumb .card-body { flex: 1; min-width: 0; }
 /* clamp(min, preferred, max) -- scales fluidly with the card/viewport
    instead of jumping at a fixed breakpoint, but never shrinks below 40px
@@ -54,10 +91,10 @@ h2 { font-size: 1.1rem; margin: var(--sp-5) 0 var(--sp-2); }
    dominating the card instead of sitting beside the text). aspect-ratio
    keeps it square off a single dynamic width, no separate height rule to
    fall out of sync with it. */
-.card-thumb { width: clamp(40px, 16vw, 72px); aspect-ratio: 1 / 1; flex-shrink: 0; object-fit: cover; border-radius: var(--radius); background: var(--border); }
+.card-thumb { width: clamp(44px, 17vw, 80px); aspect-ratio: 1 / 1; flex-shrink: 0; object-fit: cover; border-radius: var(--radius); background: var(--surface-2); border: 1px solid var(--border); }
 .card-thumb-placeholder { display: flex; }
 
-.status-badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
+.status-badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: .68rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
 .status-badge.status-live { background: var(--success-bg); color: var(--success); }
 .status-badge.status-closed_sold { background: var(--success-bg); color: var(--success); }
 .status-badge.status-pending_approval { background: var(--surface-2); color: var(--muted); }
@@ -75,16 +112,26 @@ h2 { font-size: 1.1rem; margin: var(--sp-5) 0 var(--sp-2); }
 .status-badge.status-needs_clarification,
 .status-badge.status-rejected { background: var(--danger-bg); color: var(--danger); }
 
-form p { margin: 0 0 var(--sp-3); }
-label { display: block; font-size: .85rem; color: var(--muted); margin-bottom: 3px; }
-label .req { color: var(--danger); }
-input, textarea, select { width: 100%; padding: 9px 10px; border: 1px solid var(--border); border-radius: var(--radius); font: inherit; background: #fff; }
-input:focus, textarea:focus, select:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
-button, input[type=submit] { background: var(--primary); color: #fff; border: none; padding: 10px 18px; min-height: 44px; border-radius: var(--radius); cursor: pointer; font: inherit; font-weight: 600; }
+form p { margin: 0 0 var(--sp-4); }
+label { display: block; font-size: .82rem; font-weight: 600; color: var(--text); margin-bottom: 5px; letter-spacing: .01em; }
+label .req { color: var(--primary); }
+input, textarea, select {
+  width: 100%; padding: 11px 13px; border: 1px solid var(--border); border-radius: var(--radius);
+  font: inherit; font-size: .95rem; background: var(--surface); color: var(--text);
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+input::placeholder, textarea::placeholder { color: var(--ink-soft); }
+input:focus, textarea:focus, select:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+button, input[type=submit] {
+  background: var(--primary); color: #fff; border: none; padding: 11px 20px; min-height: 44px;
+  border-radius: var(--radius); cursor: pointer; font: inherit; font-weight: 600; letter-spacing: .01em;
+  transition: background .15s ease, transform .05s ease;
+}
 button:hover { background: var(--primary-dark); }
-button:disabled { opacity: .6; cursor: not-allowed; }
-button.secondary { background: transparent; color: var(--text); border: 1px solid var(--border); font-weight: 500; }
-button.secondary:hover { background: var(--surface); }
+button:active { transform: translateY(1px); }
+button:disabled { opacity: .55; cursor: not-allowed; transform: none; }
+button.secondary { background: transparent; color: var(--text); border: 1px solid var(--border); font-weight: 600; }
+button.secondary:hover { background: var(--surface-2); border-color: #d8d0c0; }
 
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--sp-4); }
 .form-grid p.full { grid-column: 1 / -1; }
@@ -93,14 +140,14 @@ button.secondary:hover { background: var(--surface); }
 .errorlist { color: var(--danger); list-style: none; padding: 0; margin: 4px 0; font-size: .85rem; }
 .msg-success, .msg-success-tag { color: var(--success); }
 .msg-error, .msg-error-tag { color: var(--danger); }
-ul.messages { list-style: none; padding: 0; margin: 0 0 var(--sp-4); }
-ul.messages li { padding: var(--sp-2) var(--sp-3); border-radius: var(--radius); margin-bottom: var(--sp-2); font-size: .9rem; }
+ul.messages { list-style: none; padding: 0; margin: 0 0 var(--sp-5); }
+ul.messages li { padding: var(--sp-3) var(--sp-4); border-radius: var(--radius); margin-bottom: var(--sp-2); font-size: .9rem; font-weight: 500; }
 ul.messages li.msg-success { background: var(--success-bg); }
 ul.messages li.msg-error { background: var(--danger-bg); }
 
-.bid-amount { font-size: 1.6rem; font-weight: 700; }
+.bid-amount { font-family: var(--display); font-size: 1.9rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .countdown { color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
-.countdown.closing-soon { color: var(--danger); font-weight: 600; }
+.countdown.closing-soon { color: var(--danger); font-weight: 700; }
 .viewer-count { color: var(--primary); font-weight: 600; }
 
 /* Wrap every table.bids in <div class="table-scroll"> -- with 4 columns
@@ -108,9 +155,11 @@ ul.messages li.msg-error { background: var(--danger-bg); }
    the results page) this genuinely overflows a phone-width screen. This
    wrapper is what scrolls, not the page body -- the whole point is a
    wide table never forces sideways scrolling on the rest of the page. */
-.table-scroll { overflow-x: auto; }
-table.bids { width: 100%; min-width: 480px; border-collapse: collapse; font-size: .9rem; }
-table.bids td, table.bids th { padding: var(--sp-2) 4px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+.table-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+table.bids { width: 100%; min-width: 480px; border-collapse: collapse; font-size: .89rem; }
+table.bids th { background: var(--surface-2); font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 700; }
+table.bids td, table.bids th { padding: var(--sp-3) var(--sp-3); border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+table.bids tr:last-child td { border-bottom: none; }
 table.bids td:first-child { font-variant-numeric: tabular-nums; font-weight: 600; }
 table.bids tr.winning-bid { background: var(--success-bg); }
 
@@ -119,15 +168,15 @@ table.bids tr.winning-bid { background: var(--success-bg); }
    fill its whole grid track, which on a narrower window (or with only
    one or two photos) stretched them up to near-full-width instead of
    staying small and consistent like every other thumbnail on the site. */
-.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 110px)); gap: var(--sp-2); margin: var(--sp-3) 0; }
-.photo-grid .thumb { position: relative; aspect-ratio: 1 / 1; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--border); background: var(--surface); cursor: pointer; }
+.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 110px)); gap: var(--sp-2); margin: var(--sp-4) 0; }
+.photo-grid .thumb { position: relative; aspect-ratio: 1 / 1; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--border); background: var(--surface-2); cursor: pointer; }
 .photo-grid .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.photo-grid .thumb .remove { position: absolute; top: 4px; right: 4px; background: rgba(0,0,0,.6); color: #fff; border: none; border-radius: 50%; width: 22px; height: 22px; line-height: 1; cursor: pointer; font-size: .8rem; }
-.upload-drop { border: 2px dashed var(--border); border-radius: var(--radius-lg); padding: var(--sp-5); text-align: center; color: var(--muted); cursor: pointer; }
-.upload-drop:hover { border-color: var(--primary); color: var(--primary); }
+.photo-grid .thumb .remove { position: absolute; top: 4px; right: 4px; background: rgba(23,20,15,.65); color: #fff; border: none; border-radius: 50%; width: 22px; height: 22px; line-height: 1; cursor: pointer; font-size: .8rem; }
+.upload-drop { border: 2px dashed var(--border); border-radius: var(--radius-lg); padding: var(--sp-6); text-align: center; color: var(--muted); cursor: pointer; background: var(--surface); transition: border-color .15s ease, background .15s ease; }
+.upload-drop:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
 .upload-drop input[type=file] { display: none; }
 
-.lightbox-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: none; align-items: center; justify-content: center; z-index: 100; padding: var(--sp-4); }
+.lightbox-overlay { position: fixed; inset: 0; background: rgba(23,20,15,.9); display: none; align-items: center; justify-content: center; z-index: 100; padding: var(--sp-4); }
 .lightbox-overlay.open { display: flex; }
 .lightbox-overlay img { max-width: 100%; max-height: 82vh; border-radius: var(--radius); }
 .lightbox-overlay .lb-close, .lightbox-overlay .lb-prev, .lightbox-overlay .lb-next { position: absolute; background: rgba(255,255,255,.15); color: #fff; border: none; cursor: pointer; border-radius: 50%; width: 40px; height: 40px; font-size: 1.1rem; }
@@ -141,5 +190,5 @@ table.bids tr.winning-bid { background: var(--success-bg); }
   .nav-toggle { display: block; }
   header.site nav { display: none; width: 100%; flex-direction: column; align-items: flex-start; margin-top: var(--sp-2); }
   header.site nav.open { display: flex; }
-  header.site nav a { margin: 0 0 var(--sp-2); }
+  header.site nav a { margin: 0 0 var(--sp-3); }
 }
