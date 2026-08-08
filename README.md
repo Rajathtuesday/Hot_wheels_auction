@@ -66,8 +66,10 @@ core/                     # cross-cutting utilities every other app can depend o
                             #   available in every template without each view passing them
   services/
     turnstile_client.py   #   Cloudflare Turnstile verification, fails CLOSED on error
-    sms_client.py          #   pluggable SMS sending, logs to console in DEBUG, needs a
-                            #   real provider (MSG91/Twilio) wired in before public launch
+    whatsapp_client.py     #   OTP delivery via Meta's WhatsApp Cloud API directly, logs
+                            #   to console in DEBUG -- needs a Meta Business/WhatsApp
+                            #   Business Platform registration + an approved AUTHENTICATION
+                            #   template before it can send anything for real
   management/commands/
     seed_demo_data.py      #   re-runnable: 4 demo members + 5 listings spanning every
                             #   status, for clicking through the running site by hand
@@ -217,9 +219,10 @@ them:**
   launch.
 
 In `DEBUG` mode, OTP codes are logged to the console (and persisted in
-`/admin/auditlog/logentry/`, see below) instead of actually sent by SMS
-(see `core/services/sms_client.py`), so the whole register → verify → log
-in flow is testable without a real SMS account.
+`/admin/auditlog/logentry/`, see below) instead of actually sent over
+WhatsApp (see `core/services/whatsapp_client.py`), so the whole register →
+verify → log in flow is testable without a real WhatsApp Business API
+account.
 
 **`python manage.py seed_demo_data`** populates the database with 4 demo
 members (phones `+919000000101`–`104`) and 5 listings covering every
@@ -362,10 +365,11 @@ enough to pay," which was the more pressing question. A dedicated "my
 wins" list page (the payment-status page is reachable from the relevant
 listing's own page, which covers the actual need; a list view is a
 nice-to-have, not a gap). Also still deferred: Google OAuth as a secondary
-login (scaffolded as a UI stub only), a real SMS provider (currently
-console-only in DEBUG), a shared cache (Redis) so the viewer-presence
-counter and rate limiting stay accurate across more than one server
-process.
+login (scaffolded as a UI stub only), a real WhatsApp Business API
+registration with Meta (currently console-only in DEBUG, see
+`core/services/whatsapp_client.py`), a shared cache (Redis) so the
+viewer-presence counter and rate limiting stay accurate across more than
+one server process.
 
 See `DJANGO_APPS_AND_MODELS_PLAN.md` for the original Phase 2 design and
 `TESTING_PHASE2_PAYMENTS.md` for how to test any of the above yourself.

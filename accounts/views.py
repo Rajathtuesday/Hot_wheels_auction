@@ -4,6 +4,7 @@ import logging
 from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
+from django.http import QueryDict
 from django.shortcuts import redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
 from django_ratelimit.decorators import ratelimit
@@ -23,8 +24,8 @@ from .services.otp_service import (
 # Every rejection/success path in this file logs one line at INFO/WARNING
 # through this logger -- reaches the console via the "hotwheels_auction"
 # entry in settings.LOGGING (same pattern core.services.turnstile_client and
-# sms_client already use). The point: a rendered form error is invisible to
-# anyone reading server logs instead of the page -- these lines make "why
+# whatsapp_client already use). The point: a rendered form error is invisible
+# to anyone reading server logs instead of the page -- these lines make "why
 # did this request fail" answerable from the terminal alone, not a guess
 # from an HTTP status code.
 logger = logging.getLogger("hotwheels_auction.accounts")
@@ -51,7 +52,18 @@ def request_otp_view(request):
                 try:
                     request_otp(phone, ip=get_client_ip(request))
                     logger.info("OTP request for %s accepted, redirecting to verify", phone)
-                    return redirect(f"/accounts/verify/?phone={phone}")
+                    # Phone numbers start with "+", which a raw f-string into
+                    # a query string would leave unescaped -- "+" decodes as
+                    # a space in a query string, silently corrupting every
+                    # phone number here (then VerifyOTPForm's default
+                    # whitespace-stripping drops it entirely), which broke
+                    # verification for every real browser user while every
+                    # automated test still passed (the test client posts a
+                    # phone string directly, never through this redirect).
+                    # QueryDict.urlencode() encodes "+" correctly.
+                    query = QueryDict(mutable=True)
+                    query["phone"] = phone
+                    return redirect(f"/accounts/verify/?{query.urlencode()}")
                 except OTPRequestThrottled as e:
                     logger.warning("OTP request for %s throttled: %s", phone, e)
                     form.add_error(None, str(e))

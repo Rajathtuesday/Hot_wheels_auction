@@ -68,6 +68,17 @@ TURNSTILE_SITE_KEY = os.environ.get("TURNSTILE_SITE_KEY", "")
 TURNSTILE_SECRET_KEY = os.environ.get("TURNSTILE_SECRET_KEY", "")
 
 # =====================================================
+# WHATSAPP (OTP delivery via Meta's WhatsApp Cloud API directly -- not a
+# BSP reseller. Blank until the Meta Business/WhatsApp Business Platform
+# registration mentioned when this was wired is actually done -- see
+# core.services.whatsapp_client's own docstring. Read from env, never
+# hardcoded, same reasoning as every other third-party credential here.
+# =====================================================
+WHATSAPP_ACCESS_TOKEN = os.environ.get("WHATSAPP_ACCESS_TOKEN", "")
+WHATSAPP_PHONE_NUMBER_ID = os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "")
+WHATSAPP_OTP_TEMPLATE_NAME = os.environ.get("WHATSAPP_OTP_TEMPLATE_NAME", "otp_login")
+
+# =====================================================
 # RAZORPAY (Phase 2 -- payments/escrow, not wired into any app yet, just
 # the account identity being made available). Read from env, never
 # hardcoded -- this is what makes "MVP/closed testing runs through

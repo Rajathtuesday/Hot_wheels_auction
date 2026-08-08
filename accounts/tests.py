@@ -1,8 +1,9 @@
 # accounts/tests.py
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.conf import settings
-from django.contrib.auth.hashers import make_password
+from django.contrib.auth.hashers import check_password, make_password
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -12,6 +13,7 @@ from .services.otp_service import (
     OTPExpired,
     OTPInvalid,
     OTPTooManyAttempts,
+    request_otp,
     verify_otp,
 )
 
@@ -32,7 +34,45 @@ def _complete_profile_data():
     }
 
 
+class RequestOTPViewRedirectTests(TestCase):
+    """Regression test for a real bug: the redirect from request_otp_view to
+    verify_otp_view used to build the query string via a raw f-string,
+    leaving the phone number's leading "+" unescaped -- "+" decodes as a
+    space in a query string, which VerifyOTPForm's default whitespace-
+    stripping then silently dropped entirely, breaking verification for
+    every real browser user (while every automated test still passed,
+    since the test client posts a phone string directly, never through
+    this redirect). QueryDict.urlencode() fixes it."""
+
+    def test_redirect_preserves_the_full_phone_number_including_the_plus(self):
+        with patch("accounts.views.verify_turnstile", return_value=True):
+            res = self.client.post(reverse("accounts:request_otp"), {
+                "phone": PHONE, "turnstile_token": "test-token",
+            })
+
+        self.assertEqual(res.status_code, 302)
+        self.assertIn(f"phone={PHONE.replace('+', '%2B')}", res.url)
+
+    def test_the_verify_page_after_redirect_has_the_correct_phone_prefilled(self):
+        with patch("accounts.views.verify_turnstile", return_value=True):
+            redirect_res = self.client.post(reverse("accounts:request_otp"), {
+                "phone": PHONE, "turnstile_token": "test-token",
+            }, follow=True)
+
+        self.assertEqual(redirect_res.context["phone"], PHONE)
+        self.assertContains(redirect_res, PHONE)
+
+
 class OTPServiceTests(TestCase):
+    def test_request_otp_sends_via_whatsapp(self):
+        with patch("accounts.services.otp_service.send_whatsapp_otp") as mock_send:
+            otp = request_otp(PHONE, ip="127.0.0.1")
+
+        mock_send.assert_called_once()
+        called_phone, called_code = mock_send.call_args[0]
+        self.assertEqual(called_phone, PHONE)
+        self.assertTrue(check_password(called_code, otp.code_hash))
+
     def test_verify_with_correct_code_creates_a_new_user_and_standing(self):
         _make_otp("123456")
 

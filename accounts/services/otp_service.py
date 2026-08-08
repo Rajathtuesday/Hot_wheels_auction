@@ -6,7 +6,7 @@ from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.utils import timezone
 
-from core.services.sms_client import send_sms
+from core.services.whatsapp_client import send_whatsapp_otp
 from ..models import MemberStanding, PhoneOTP, User
 
 
@@ -38,14 +38,14 @@ RESEND_COOLDOWN = timedelta(seconds=30)
 
 
 def request_otp(phone: str, ip: str = "") -> PhoneOTP:
-    """Generate and "send" (see core.services.sms_client) a fresh OTP code
-    for a phone number.
+    """Generate and "send" (see core.services.whatsapp_client) a fresh OTP
+    code for a phone number.
 
     Enforces a short cooldown (RESEND_COOLDOWN) against the SAME phone
     requesting another code while an unconsumed one is still outstanding --
     a business-rule guard distinct from the per-IP/per-phone rate limits
     already applied at the view layer, this one exists specifically so a
-    user mashing "resend" doesn't burn through SMS credits for no reason.
+    user mashing "resend" doesn't burn through message credits for no reason.
 
     Does not return the plaintext code -- it only ever leaves this function
     via the SMS itself (or the console log, in DEBUG). Raises
@@ -67,7 +67,7 @@ def request_otp(phone: str, ip: str = "") -> PhoneOTP:
         expires_at=timezone.now() + timedelta(minutes=settings.OTP_VALIDITY_MINUTES),
         requested_ip=ip,
     )
-    send_sms(phone, f"Your Hot Wheels Auctions code is {code}. Valid for {settings.OTP_VALIDITY_MINUTES} minutes.")
+    send_whatsapp_otp(phone, code)
     return otp
 
 
