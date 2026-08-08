@@ -1,6 +1,7 @@
 # listings/views.py
 import logging
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth.decorators import login_required
@@ -219,7 +220,7 @@ def my_listings_view(request):
         .prefetch_related("photos")
         .order_by("-created_at")
     )
-    return render(request, "listings/my_listings.html", {"listings": listings})
+    return render(request, "listings/my_listings.html", {"listings": listings, "payment_mode": settings.PAYMENT_MODE})
 
 
 @staff_member_required
@@ -385,4 +386,7 @@ def contact_reveal_view(request, public_id):
         return render(request, "listings/contact_forbidden.html", status=403)
     counterpart = listing.seller if request.user.id == listing.winner_id else listing.winner
     payment = _current_payment_for(listing, request.user)
-    return render(request, "listings/contact_reveal.html", {"listing": listing, "counterpart": counterpart, "payment": payment})
+    return render(request, "listings/contact_reveal.html", {
+        "listing": listing, "counterpart": counterpart, "payment": payment,
+        "is_buyer": request.user.id == listing.winner_id, "payment_mode": settings.PAYMENT_MODE,
+    })

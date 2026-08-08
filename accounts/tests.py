@@ -158,6 +158,52 @@ class CompleteProfileViewTests(TestCase):
         self.assertEqual(res.url, reverse("listings:list"))
 
 
+class UPIIDFormTests(TestCase):
+    def test_valid_upi_id_passes(self):
+        from .forms import UPIIDForm
+        form = UPIIDForm({"upi_id": "rajath@okhdfcbank"})
+        self.assertTrue(form.is_valid())
+
+    def test_malformed_upi_id_is_rejected(self):
+        from .forms import UPIIDForm
+        form = UPIIDForm({"upi_id": "not a upi id"})
+        self.assertFalse(form.is_valid())
+        self.assertIn("upi_id", form.errors)
+
+
+class AddUPIIDViewTests(TestCase):
+    """accounts:add_upi_id -- collected lazily (see User.upi_id's own
+    comment), used only in settings.PAYMENT_MODE == "direct_upi". Not
+    gated by ProfileCompletionMiddleware -- every /accounts/ path is
+    exempt (see core.middleware.EXEMPT_PREFIXES), so an incomplete
+    profile doesn't block reaching this view."""
+
+    def setUp(self):
+        self.user = User.objects.create(phone="+919000000024")
+        MemberStanding.objects.create(user=self.user)
+        self.client.force_login(self.user)
+
+    def test_login_required(self):
+        self.client.logout()
+        res = self.client.get(reverse("accounts:add_upi_id"))
+        self.assertNotEqual(res.status_code, 200)
+
+    def test_saves_a_valid_upi_id_and_redirects_to_my_listings(self):
+        res = self.client.post(reverse("accounts:add_upi_id"), {"upi_id": "rajath@okhdfcbank"})
+
+        self.assertEqual(res.status_code, 302)
+        self.assertEqual(res.url, reverse("listings:my_listings"))
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.upi_id, "rajath@okhdfcbank")
+
+    def test_malformed_upi_id_is_rejected_with_no_save(self):
+        res = self.client.post(reverse("accounts:add_upi_id"), {"upi_id": "garbage"})
+
+        self.assertEqual(res.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.upi_id, "")
+
+
 class DisplayNameTests(TestCase):
     """User.display_name -- what's shown to OTHER members in bid history
     and on a listing's "Seller: ..." line instead of a phone number."""

@@ -1,0 +1,44 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      # No DATABASE_URL set -- settings.py's dj_database_url.config() falls
+      # back to sqlite, same as local dev with no Postgres running. No need
+      # to spin up a Postgres service container just to run the test suite.
+      DJANGO_DEBUG: "True"
+      # Cloudflare's own published dummy keys, documented in README.md --
+      # always pass verification, not a real site, safe to commit (these
+      # aren't secrets, they're meant to be public). Without these, any
+      # test that exercises the real Turnstile verification path would try
+      # a real network call with a blank secret key and fail in CI even
+      # though it passes locally (a real .env has these same dummy values).
+      TURNSTILE_SITE_KEY: "1x00000000000000000000AA"
+      TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+      - run: pip install -r requirements.txt
+      - run: python manage.py test
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      # Only runs once `test` above has actually passed -- this is what
+      # makes this "CI gates CD" rather than Render's own git auto-deploy
+      # running independently of whether tests pass. render.yaml has
+      # autoDeploy off on the web service specifically so this hook is the
+      # only thing that triggers a deploy.
+      - name: Trigger Render deploy
+        run: curl -fsS -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"

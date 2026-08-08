@@ -7,7 +7,7 @@ from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.db import connection
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -311,6 +311,54 @@ class ListingViewsTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertContains(res, self.seller.phone)
 
+    def test_contact_reveal_shows_the_sellers_upi_id_to_the_winner_in_direct_upi_mode(self):
+        """settings.PAYMENT_MODE defaults to "direct_upi" -- the buyer
+        needs the seller's UPI ID to actually pay them, shown right here
+        alongside the phone/WhatsApp contact info."""
+        self.seller.upi_id = "seller@okhdfcbank"
+        self.seller.save(update_fields=["upi_id"])
+        winner = _complete_profile(User.objects.create(phone="+919000000003"))
+        MemberStanding.objects.create(user=winner)
+        self.listing.status = "closed_sold"
+        self.listing.winner = winner
+        self.listing.winning_bid_amount = Decimal("600")
+        self.listing.contact_released_at = timezone.now()
+        self.listing.save()
+
+        self.client.force_login(winner)
+        res = self.client.get(reverse("listings:contact_reveal", args=[self.listing.public_id]))
+        self.assertContains(res, "seller@okhdfcbank")
+
+    def test_contact_reveal_shows_a_fallback_note_when_the_seller_has_no_upi_id_yet(self):
+        winner = _complete_profile(User.objects.create(phone="+919000000004"))
+        MemberStanding.objects.create(user=winner)
+        self.listing.status = "closed_sold"
+        self.listing.winner = winner
+        self.listing.winning_bid_amount = Decimal("600")
+        self.listing.contact_released_at = timezone.now()
+        self.listing.save()
+
+        self.client.force_login(winner)
+        res = self.client.get(reverse("listings:contact_reveal", args=[self.listing.public_id]))
+        self.assertContains(res, "hasn't added a UPI ID yet")
+
+    def test_contact_reveal_does_not_show_upi_section_to_the_seller(self):
+        """Only the buyer needs to see a UPI ID to pay -- the seller
+        doesn't need their own UPI ID displayed back at them."""
+        winner = _complete_profile(User.objects.create(phone="+919000000005"))
+        MemberStanding.objects.create(user=winner)
+        self.seller.upi_id = "seller@okhdfcbank"
+        self.seller.save(update_fields=["upi_id"])
+        self.listing.status = "closed_sold"
+        self.listing.winner = winner
+        self.listing.winning_bid_amount = Decimal("600")
+        self.listing.contact_released_at = timezone.now()
+        self.listing.save()
+
+        self.client.force_login(self.seller)
+        res = self.client.get(reverse("listings:contact_reveal", args=[self.listing.public_id]))
+        self.assertNotContains(res, "Pay the seller")
+
 
 class CloseExpiredListingsTests(TestCase):
     """Tests for the close_expired_listings management command -- the
@@ -336,10 +384,32 @@ class CloseExpiredListingsTests(TestCase):
 
     def test_closes_a_due_listing_with_a_winner(self):
         """A live listing whose time is up, with a real bid on it, closes
-        as sold, records the winner and amount, and starts a Payment --
-        contact is NOT released at close anymore (Phase 2 change: contact
-        only unlocks once payment is actually confirmed held in escrow,
-        see payments.services.payment_service.confirm_payment)."""
+        as sold, records the winner and amount, and -- under the default
+        settings.PAYMENT_MODE ("direct_upi", see that setting's own
+        comment) -- releases contact immediately, no Payment/Razorpay
+        involved at all. See test_closes_a_due_listing_with_a_winner_in_escrow_mode
+        below for the same test under PAYMENT_MODE="escrow"."""
+        listing = self._listing(closing_time=timezone.now() - timedelta(minutes=1))
+        Bid.objects.create(listing=listing, bidder=self.bidder, amount=Decimal("550"))
+
+        call_command("close_expired_listings")
+
+        listing.refresh_from_db()
+        self.assertEqual(listing.status, "closed_sold")
+        self.assertEqual(listing.winner_id, self.bidder.id)
+        self.assertEqual(listing.winning_bid_amount, Decimal("550"))
+        self.assertIsNotNone(listing.contact_released_at)
+
+        from payments.models import Payment
+        self.assertFalse(Payment.objects.filter(listing=listing).exists())
+
+    @override_settings(PAYMENT_MODE="escrow")
+    def test_closes_a_due_listing_with_a_winner_in_escrow_mode(self):
+        """Same close, under PAYMENT_MODE="escrow" -- contact is NOT
+        released at close (Phase 2 behavior: contact only unlocks once
+        payment is actually confirmed held, see
+        payments.services.payment_service.confirm_payment), and a Payment
+        starts instead."""
         from unittest.mock import patch
         listing = self._listing(closing_time=timezone.now() - timedelta(minutes=1))
         Bid.objects.create(listing=listing, bidder=self.bidder, amount=Decimal("550"))
@@ -349,8 +419,6 @@ class CloseExpiredListingsTests(TestCase):
 
         listing.refresh_from_db()
         self.assertEqual(listing.status, "closed_sold")
-        self.assertEqual(listing.winner_id, self.bidder.id)
-        self.assertEqual(listing.winning_bid_amount, Decimal("550"))
         self.assertIsNone(listing.contact_released_at)
 
         from payments.models import Payment
@@ -963,12 +1031,14 @@ class CloseListingIfDueServiceTests(TestCase):
         )
 
     def test_returns_closed_sold_and_sets_the_winner(self):
-        from unittest.mock import patch
+        """Under the default PAYMENT_MODE ("direct_upi"), closing never
+        touches Razorpay at all, so no mock is needed here -- see
+        listings.tests.CloseExpiredListingsTests for the mode-specific
+        contact/Payment assertions this test doesn't duplicate."""
         listing = self._listing(timezone.now() - timedelta(minutes=1))
         Bid.objects.create(listing=listing, bidder=self.bidder, amount=Decimal("550"))
 
-        with patch("payments.services.payment_service.create_payment_link", return_value={"id": "plink_test"}):
-            outcome = close_listing_if_due(listing_id=listing.id)
+        outcome = close_listing_if_due(listing_id=listing.id)
 
         self.assertEqual(outcome, "closed_sold")
         listing.refresh_from_db()
@@ -1157,9 +1227,7 @@ class WinnerTiebreakTests(TestCase):
         Bid.objects.filter(pk=earlier_bid.pk).update(created_at=timezone.now() - timedelta(seconds=5))
         Bid.objects.filter(pk=later_bid.pk).update(created_at=timezone.now())
 
-        from unittest.mock import patch
-        with patch("payments.services.payment_service.create_payment_link", return_value={"id": "plink_test"}):
-            close_listing_if_due(listing_id=listing.id)
+        close_listing_if_due(listing_id=listing.id)
 
         listing.refresh_from_db()
         self.assertEqual(listing.winner_id, earlier_bidder.id)

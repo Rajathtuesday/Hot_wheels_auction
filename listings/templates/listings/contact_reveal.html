@@ -2,7 +2,19 @@
 {% block title %}Contact details{% endblock %}
 {% block content %}
 <h1>{{ listing.title }} — sold for ₹{{ listing.winning_bid_amount }}</h1>
-<p>{% if payment %}Payment is handled through the platform — see <a href="{% url 'payments:status' payment.public_id %}">your payment status</a> if you haven't already. {% endif %}This contact info is for arranging handoff once payment clears.</p>
+<p>
+{% if payment %}Payment is handled through the platform — see <a href="{% url 'payments:status' payment.public_id %}">your payment status</a> if you haven't already. {% elif payment_mode == "direct_upi" and is_buyer %}Pay the seller directly using the UPI ID below, then arrange handoff using the contact info.{% else %}This contact info is for arranging handoff once payment clears.{% endif %}
+</p>
+{% if payment_mode == "direct_upi" and is_buyer %}
+  <div class="card">
+    <div class="meta">Pay the seller</div>
+    {% if counterpart.upi_id %}
+      <p><strong>{{ counterpart.upi_id }}</strong></p>
+    {% else %}
+      <p class="section-hint">The seller hasn't added a UPI ID yet — use the contact info below to arrange payment directly.</p>
+    {% endif %}
+  </div>
+{% endif %}
 <div class="card">
   <div class="meta">Contact</div>
   <p><strong>{{ counterpart.phone }}</strong>{% if counterpart.whatsapp_number %} · WhatsApp: {{ counterpart.whatsapp_number }}{% endif %}</p>

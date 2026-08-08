@@ -34,6 +34,12 @@ SECRET_KEY = _secret or secrets.token_urlsafe(64)
 
 ALLOWED_HOSTS = [h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if h.strip()]
 
+# Needed the moment this sits behind a real domain + reverse proxy (Render, etc.) --
+# without it, real POST requests (login, bidding, listing submission) get rejected
+# with a CSRF failure that never shows up locally, since dev never goes through a
+# proxy. Empty by default so local dev (which never needs it) isn't affected.
+CSRF_TRUSTED_ORIGINS = [o.strip() for o in os.environ.get("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",") if o.strip()]
+
 _SECURE = os.environ.get("DJANGO_SECURE", "False") == "True"
 if _SECURE:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
@@ -43,6 +49,17 @@ if _SECURE:
     SECURE_HSTS_SECONDS = 31536000
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_CONTENT_TYPE_NOSNIFF = True
+
+# =====================================================
+# PAYMENT MODE -- the switch between "seller shares a UPI ID, buyer pays them
+# directly, off-platform" (direct_upi, the default -- ships without needing
+# Razorpay Route at all) and the full escrow flow built in Phase 2 (escrow --
+# see the payments app), gated on Route actually being approved on the Razorpay
+# account. Flipping this is a one-line env var change, not a redeploy of
+# different code -- see listings.services.listing_service.close_listing_if_due,
+# the one place this branches.
+# =====================================================
+PAYMENT_MODE = os.environ.get("PAYMENT_MODE", "direct_upi")
 
 # =====================================================
 # CLOUDFLARE TURNSTILE (anti-bot, MVP requirement)
@@ -201,13 +218,44 @@ STATICFILES_DIRS = [BASE_DIR / "static"]  # theme.css lives here -- the one swap
 # (non-manifest) storage in DEBUG so runserver and `manage.py test` both
 # work without needing collectstatic first; switch to the compressed,
 # cache-busting manifest version only in production.
-STATICFILES_STORAGE = (
-    "django.contrib.staticfiles.storage.StaticFilesStorage" if DEBUG
-    else "whitenoise.storage.CompressedManifestStaticFilesStorage"
-)
+STORAGES = {
+    "staticfiles": {
+        "BACKEND": (
+            "django.contrib.staticfiles.storage.StaticFilesStorage" if DEBUG
+            else "whitenoise.storage.CompressedManifestStaticFilesStorage"
+        ),
+    },
+}
 
 MEDIA_URL = "/media/"
-MEDIA_ROOT = BASE_DIR / "media"  # ListingPhoto uploads. Move to R2/S3 before real launch, local disk is fine for MVP dev.
+MEDIA_ROOT = BASE_DIR / "media"  # only actually used when the R2 fallback below is inactive (local dev).
+
+# Cloudflare R2 (S3-API-compatible) for ListingPhoto/Dispute-evidence uploads,
+# whenever R2 credentials are configured -- same pattern already proven in
+# the Rasova reference project (zero egress, served through R2 directly).
+# Falls back to plain local disk otherwise, so local dev is untouched. This
+# isn't optional polish: most hosts (including the one this project deploys
+# to, see render.yaml) wipe local disk on every redeploy, and real testers
+# will be uploading real listing photos.
+_r2_configured = all(os.environ.get(k) for k in ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET_NAME"))
+if _r2_configured:
+    STORAGES["default"] = {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {
+            "bucket_name": os.environ["R2_BUCKET_NAME"],
+            "access_key": os.environ["R2_ACCESS_KEY_ID"],
+            "secret_key": os.environ["R2_SECRET_ACCESS_KEY"],
+            "endpoint_url": f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com",
+            # A custom domain fronting the bucket (e.g. media.example.com) --
+            # optional, falls back to R2's own endpoint URL if unset.
+            "custom_domain": os.environ.get("R2_PUBLIC_DOMAIN") or None,
+            "querystring_auth": False,
+            "default_acl": None,
+            "region_name": "auto",
+        },
+    }
+else:
+    STORAGES["default"] = {"BACKEND": "django.core.files.storage.FileSystemStorage"}
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 

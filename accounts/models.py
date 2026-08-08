@@ -27,6 +27,14 @@ class User(AbstractUser):
     # identity data, not auction data.
     whatsapp_number = models.CharField(max_length=15, blank=True)
 
+    # Collected lazily -- only asked for the first time one of a seller's
+    # listings actually sells (see accounts.views.add_upi_id_view), same
+    # timing reasoning as payments.RazorpayLinkedAccount. Used only in
+    # settings.PAYMENT_MODE == "direct_upi": the buyer pays this UPI ID
+    # directly, off-platform, no escrow involved. Reused for every future
+    # sale once set, never asked twice.
+    upi_id = models.CharField(max_length=100, blank=True, help_text="e.g. yourname@okhdfcbank")
+
     # Collected via accounts.views.complete_profile_view, not at OTP time --
     # blank=True here on purpose, a user can legitimately exist mid-flow
     # (phone verified, profile not yet completed). See has_complete_profile

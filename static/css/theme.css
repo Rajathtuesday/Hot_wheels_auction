@@ -7,6 +7,7 @@
 :root {
   --bg: #ffffff;
   --surface: #f7f7f7;
+  --surface-2: #ececec;
   --border: #ddd;
   --text: #222;
   --muted: #777;
@@ -34,7 +35,7 @@ header.site a.brand { font-weight: 700; color: var(--text); text-decoration: non
 header.site nav { display: flex; align-items: center; }
 header.site nav a { color: var(--muted); text-decoration: none; margin-left: var(--sp-4); font-size: .9rem; }
 header.site nav a:hover { color: var(--primary); }
-.nav-toggle { display: none; background: none; border: none; font-size: 1.3rem; cursor: pointer; color: var(--text); }
+.nav-toggle { display: none; background: none; border: none; font-size: 1.3rem; cursor: pointer; color: var(--text); padding: var(--sp-2) var(--sp-3); margin: calc(var(--sp-2) * -1) calc(var(--sp-3) * -1); line-height: 1; }
 
 h1 { font-size: 1.4rem; margin: 0 0 var(--sp-3); }
 h2 { font-size: 1.1rem; margin: var(--sp-5) 0 var(--sp-2); }
@@ -78,7 +79,7 @@ label { display: block; font-size: .85rem; color: var(--muted); margin-bottom: 3
 label .req { color: var(--danger); }
 input, textarea, select { width: 100%; padding: 9px 10px; border: 1px solid var(--border); border-radius: var(--radius); font: inherit; background: #fff; }
 input:focus, textarea:focus, select:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
-button, input[type=submit] { background: var(--primary); color: #fff; border: none; padding: 10px 18px; border-radius: var(--radius); cursor: pointer; font: inherit; font-weight: 600; }
+button, input[type=submit] { background: var(--primary); color: #fff; border: none; padding: 10px 18px; min-height: 44px; border-radius: var(--radius); cursor: pointer; font: inherit; font-weight: 600; }
 button:hover { background: var(--primary-dark); }
 button:disabled { opacity: .6; cursor: not-allowed; }
 button.secondary { background: transparent; color: var(--text); border: 1px solid var(--border); font-weight: 500; }

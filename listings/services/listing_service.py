@@ -8,6 +8,7 @@ services touch models and hold the actual business rules.
 """
 from datetime import timedelta
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -247,21 +248,35 @@ def close_listing_if_due(*, listing_id: int) -> str | None:
         listing.status = "closed_sold"
         listing.winner = winning_bid.bidder
         listing.winning_bid_amount = winning_bid.amount
-        # contact_released_at is deliberately NOT set here anymore (Phase 2
-        # change, confirmed) -- revealing contact the instant a listing
-        # closes would let buyer and seller settle directly and skip
-        # payment entirely. It's set once payments.services.payment_service
-        # .confirm_payment() sees the money actually land in escrow,
-        # called below, outside this lock.
+        # Whether contact releases right here or waits depends entirely on
+        # settings.PAYMENT_MODE, decided below, outside the lock -- see
+        # that branch's own comment for why.
         listing.save(update_fields=["status", "winner", "winning_bid_amount"])
 
-    # Outside the transaction/lock above -- start_payment_for_listing()
-    # makes an external Razorpay API call (creating the payment link),
-    # which must never run while holding the Listing row lock, same
+    # Outside the transaction/lock above -- both branches here either make
+    # an external Razorpay API call or just write one more field, but
+    # neither should run while holding the Listing row lock, same
     # reasoning as every other network call in this codebase (Turnstile,
     # bid_service's anomaly flagging).
-    from payments.services.payment_service import start_payment_for_listing
-    start_payment_for_listing(listing)
+    if settings.PAYMENT_MODE == "escrow":
+        # contact_released_at stays unset here -- revealing contact the
+        # instant a listing closes would let buyer and seller settle
+        # directly and skip payment entirely. It's set once
+        # payments.services.payment_service.confirm_payment() sees the
+        # money actually land in escrow.
+        from payments.services.payment_service import start_payment_for_listing
+        start_payment_for_listing(listing)
+    else:
+        # direct_upi (the default): no escrow, no Razorpay involved at
+        # all -- the buyer pays the seller's UPI ID directly, off-platform,
+        # so there's no "money landed" event to wait for. Contact releases
+        # immediately, same as this project's original MVP behavior before
+        # Phase 2 existed. See settings.PAYMENT_MODE's own comment for why
+        # this is the default: escrow is built and tested, but blocked on
+        # Razorpay Route approval, an external dependency with no ETA --
+        # this is what lets real testing continue without waiting on it.
+        listing.contact_released_at = timezone.now()
+        listing.save(update_fields=["contact_released_at"])
     return "closed_sold"
 
 

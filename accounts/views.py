@@ -1,6 +1,7 @@
 # accounts/views.py
 import logging
 
+from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
@@ -9,7 +10,7 @@ from django_ratelimit.decorators import ratelimit
 
 from core.services.turnstile_client import verify_turnstile
 from core.utils import get_client_ip
-from .forms import CompleteProfileForm, RequestOTPForm, VerifyOTPForm
+from .forms import CompleteProfileForm, RequestOTPForm, UPIIDForm, VerifyOTPForm
 from .services.otp_service import (
     OTPExpired,
     OTPInvalid,
@@ -109,6 +110,28 @@ def complete_profile_view(request):
     return render(request, "accounts/complete_profile.html", {
         "form": form, "next": request.GET.get("next", ""),
     })
+
+
+@login_required
+def add_upi_id_view(request):
+    """Lazily collected -- see User.upi_id's own comment. Reached from a
+    prompt on my_listings.html the first time one of a seller's listings
+    sells while settings.PAYMENT_MODE == "direct_upi". Not gated by
+    core.middleware.ProfileCompletionMiddleware -- unlike CompleteProfileForm,
+    this is genuinely optional for anyone who's only ever bought, never sold."""
+    if request.method == "POST":
+        form = UPIIDForm(request.POST)
+        if form.is_valid():
+            request.user.upi_id = form.cleaned_data["upi_id"]
+            request.user.save(update_fields=["upi_id"])
+            logger.info("UPI ID added for %s", request.user.phone)
+            messages.success(request, "Your UPI ID has been saved.")
+            return redirect("listings:my_listings")
+        else:
+            logger.warning("Add-UPI-ID form by %s failed validation: %s", request.user.phone, form.errors.as_text())
+    else:
+        form = UPIIDForm(initial={"upi_id": request.user.upi_id})
+    return render(request, "accounts/add_upi_id.html", {"form": form})
 
 
 def logout_view(request):

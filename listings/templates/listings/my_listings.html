@@ -33,6 +33,9 @@
         <div class="meta">Pending approval &middot; submitted {{ listing.created_at|time_with_ms }}</div>
       {% elif listing.status == "closed_sold" %}
         <div class="meta">Sold for &#8377;{{ listing.winning_bid_amount }} to {{ listing.winner.display_name }} &middot; closed {{ listing.closing_time|time_with_ms }}</div>
+        {% if payment_mode == "direct_upi" and not user.upi_id %}
+          <p class="section-hint">Add your UPI ID so the buyer can pay you. <a href="{% url 'accounts:add_upi_id' %}">Add UPI ID &rarr;</a></p>
+        {% endif %}
       {% elif listing.status == "closed_unsold" %}
         <div class="meta">Closed &middot; no valid bids &middot; closed {{ listing.closing_time|time_with_ms }}</div>
       {% elif listing.status == "cancelled" %}

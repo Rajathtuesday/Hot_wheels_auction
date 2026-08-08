@@ -2,10 +2,35 @@
 
 A phone+OTP auction platform for the (currently WhatsApp/Facebook-scattered)
 India Hot Wheels collector community. MVP (listings + bidding, no money
-moving) plus Phase 2 (real Razorpay escrow payments) — see
-`DJANGO_APPS_AND_MODELS_PLAN.md` for the original design and
-`TESTING_PHASE2_PAYMENTS.md` for how to actually exercise the payments app,
-including a live signed-webhook test against a real running server.
+moving) plus a full Razorpay escrow engine (built and tested, currently
+switched off — see "Payment mode" below) — see `DJANGO_APPS_AND_MODELS_PLAN.md`
+for the original design and `TESTING_PHASE2_PAYMENTS.md` for how to exercise
+the payments app, including a live signed-webhook test against a real running
+server.
+
+## Payment mode: direct UPI now, escrow later, one env var apart
+
+`settings.PAYMENT_MODE` (`direct_upi` | `escrow`, env var `PAYMENT_MODE`,
+defaults to `direct_upi`) decides what happens the moment a listing sells --
+see `listings/services/listing_service.py::close_listing_if_due`, the one
+place this branches.
+
+- **`direct_upi`** (the default): contact info (including the seller's UPI
+  ID, if they've added one) releases to the buyer immediately at close, same
+  as this project's original MVP behavior. The buyer pays the seller
+  directly, off-platform, the same trust model as OLX/Facebook Marketplace.
+  No Razorpay call happens at all. A seller adds their UPI ID lazily, the
+  first time something of theirs actually sells (`accounts:add_upi_id`,
+  prompted from `my_listings.html`) -- reused for every sale after that.
+- **`escrow`**: the full Phase 2 flow -- contact stays withheld until a
+  `payment.captured` webhook confirms the money is actually held, a seller
+  goes through payout KYC instead of just sharing a UPI ID, and the platform
+  holds funds until release. Built and tested end-to-end (see
+  `TESTING_PHASE2_PAYMENTS.md`), but currently blocked from real use by
+  Razorpay Route not being approved on the account yet -- an external
+  dependency, tracked, not a code gap. Flip `PAYMENT_MODE=escrow` once that's
+  resolved and this path has had proper testing; nothing about the
+  `payments` app needs to change to do it.
 
 ## Folder structure, and why it's shaped this way
 
@@ -207,13 +232,50 @@ upserts rather than duplicating.
 searchable, filterable copy of every `hotwheels_auction.*` log line —
 survives a server restart, which the console does not.
 
+## Deployment
+
+Deploys to **Render** via `render.yaml` (a Blueprint — web service + a free
+Postgres instance + three Cron Jobs, one per minute, for
+`close_expired_listings`/`expire_unpaid_wins`/`release_pending_payouts`).
+`gunicorn`, `dj-database-url`, `psycopg2-binary`, and `whitenoise` were
+already in `requirements.txt` before this was ever actually deployed
+anywhere — the app itself was deployment-ready from early on, it just took a
+while to get a host.
+
+**CI/CD** (`.github/workflows/ci.yml`): every push/PR runs the full test
+suite. On a push to `main`, *only after tests pass*, a second job calls
+Render's Deploy Hook to trigger the actual deploy — `render.yaml` has
+`autoDeploy: false` on the web service specifically so this hook is the only
+thing that can trigger one, meaning a broken `main` never reaches
+production. Set the `RENDER_DEPLOY_HOOK_URL` GitHub Actions secret (Render
+dashboard → the web service → Settings → Deploy Hook) once the Blueprint's
+first deploy exists.
+
+**Uploaded photos need R2, not local disk, anywhere that isn't a laptop.**
+Render (like most PaaS hosts) wipes local disk on every redeploy — real
+testers' uploaded listing photos would silently vanish the next push if
+`R2_*` env vars aren't set. `STORAGES["default"]` in `settings.py` switches
+to Cloudflare R2 automatically once `R2_ACCOUNT_ID`/`R2_ACCESS_KEY_ID`/
+`R2_SECRET_ACCESS_KEY`/`R2_BUCKET_NAME` are all present (see
+`.env.example`), falling back to plain disk otherwise — local dev is
+unaffected either way.
+
+`DJANGO_CSRF_TRUSTED_ORIGINS` needs setting manually once the real
+`*.onrender.com` host (or a custom domain) is known — `render.yaml` can't
+derive `https://<host>` from Render's own `fromService` host substitution,
+so this is the one env var that has to be set by hand in the dashboard after
+the first deploy. Without it, every real POST (login, bidding, listing
+submission) fails CSRF verification the moment this is live on a real
+domain — not something local dev ever catches, since it never goes through
+a reverse proxy.
+
 ## Testing
 
 ```
 python manage.py test
 ```
 
-195 tests as of this writing, including a real two-thread concurrency test
+207 tests as of this writing, including a real two-thread concurrency test
 proving the bid lock actually works (not just that the code reads
 correctly), a suite in `listings/tests.py::PhotoServiceTests` that feeds
 `process_uploaded_photo()` an actual non-image file, an actual SVG, and an
@@ -254,7 +316,15 @@ suspension is enforced, not just recorded; Turnstile + dual rate limiting on
 the bid endpoint; honeypot fields; hashed (UUID) public URLs; a persisted,
 admin-browsable log of every significant event; a swappable theme layer.
 
-**Built (Phase 2 — Razorpay escrow payments):** a `Payment` created the
+**Built (direct UPI mode — the current live default, see "Payment mode"
+above):** contact info (phone/WhatsApp, plus the seller's UPI ID once
+they've added one) releases to the buyer the moment a listing closes sold,
+same as this project's original MVP behavior; a seller adds their UPI ID
+lazily, the first time something of theirs sells, reused for every sale
+after; no Razorpay involved at all in this mode.
+
+**Built (Phase 2 — Razorpay escrow payments, currently switched off, see
+"Payment mode" above):** a `Payment` created the
 moment a listing closes sold, with a Razorpay Payment Link sent straight to
 the buyer; a signature-verified webhook (`payment.captured`/`payment.failed`/
 `account.*`) that's the *only* place `contact_released_at` gets set for a
@@ -291,12 +361,11 @@ admin today but needs manual handling. Handling for
 enough to pay," which was the more pressing question. A dedicated "my
 wins" list page (the payment-status page is reachable from the relevant
 listing's own page, which covers the actual need; a list view is a
-nice-to-have, not a gap). Also still deferred, unrelated to payments:
-Google OAuth as a secondary login (scaffolded as a UI stub only), a real
-SMS provider (currently console-only in DEBUG), file storage on R2/S3
-instead of local disk for `ListingPhoto`, a shared cache (Redis) so the
-viewer-presence counter and rate limiting stay accurate across more than
-one server process.
+nice-to-have, not a gap). Also still deferred: Google OAuth as a secondary
+login (scaffolded as a UI stub only), a real SMS provider (currently
+console-only in DEBUG), a shared cache (Redis) so the viewer-presence
+counter and rate limiting stay accurate across more than one server
+process.
 
 See `DJANGO_APPS_AND_MODELS_PLAN.md` for the original Phase 2 design and
 `TESTING_PHASE2_PAYMENTS.md` for how to test any of the above yourself.

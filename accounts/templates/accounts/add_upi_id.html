@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Add your UPI ID{% endblock %}
+{% block content %}
+<h1>Add your UPI ID</h1>
+<p class="section-hint">Something you listed just sold. Add your UPI ID so the buyer can pay you directly -- it's shown only to the winning bidder, only after the auction closes, and reused for every future sale so you'll only need to enter it once.</p>
+<div class="card">
+  <form method="post">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    <p>
+      <label for="{{ form.upi_id.id_for_label }}">{{ form.upi_id.label }}</label>
+      {{ form.upi_id }}
+      {{ form.upi_id.errors }}
+    </p>
+    <button type="submit">Save</button>
+  </form>
+</div>
+{% endblock %}

@@ -1,8 +1,12 @@
 # accounts/forms.py
+import re
+
 from django import forms
 
 from core.forms import HoneypotMixin
 from .models import User
+
+UPI_ID_RE = re.compile(r"^[\w.-]+@[\w]+$")
 
 
 class RequestOTPForm(HoneypotMixin, forms.Form):
@@ -34,3 +38,18 @@ class CompleteProfileForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         for field in self.fields.values():
             field.required = True
+
+
+class UPIIDForm(forms.Form):
+    """Collected lazily -- see User.upi_id's own comment for why this isn't
+    part of CompleteProfileForm above: it's only ever needed by a seller,
+    only once something of theirs has actually sold, not by every member
+    up front."""
+
+    upi_id = forms.CharField(max_length=100, label="Your UPI ID")
+
+    def clean_upi_id(self):
+        upi_id = self.cleaned_data["upi_id"].strip()
+        if not UPI_ID_RE.match(upi_id):
+            raise forms.ValidationError("Enter a valid UPI ID, e.g. yourname@okhdfcbank.")
+        return upi_id
