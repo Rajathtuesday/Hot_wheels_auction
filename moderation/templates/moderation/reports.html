@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% load listing_extras %}
+{% block title %}Reports{% endblock %}
+{% block content %}
+<h1>Open reports</h1>
+
+{% if not reports %}
+  <p>No open reports right now.</p>
+{% endif %}
+
+{% for report in reports %}
+  <div class="card">
+    <div class="meta">
+      {{ report.reported_user.display_name }} ({{ report.reported_user.phone }})
+      &middot; reported by {{ report.reporter.display_name }} ({{ report.reporter.phone }})
+      &middot; {{ report.created_at|time_with_ms }}
+      {% if report.listing %} &middot; <a href="{% url 'listings:detail' report.listing.public_id %}">{{ report.listing.title }}</a>{% endif %}
+    </div>
+    <p><strong>{{ report.get_reason_display }}</strong></p>
+    {% if report.details %}<p>{{ report.details }}</p>{% endif %}
+
+    <form method="post" action="{% url 'moderation:resolve_report' report.pk %}" style="display:inline">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="warn">
+      <button type="submit" class="secondary">Warn</button>
+    </form>
+    <form method="post" action="{% url 'moderation:resolve_report' report.pk %}" style="display:inline" onsubmit="return confirm('Suspend {{ report.reported_user.display_name }}\'s account?');">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="suspend">
+      <button type="submit" class="secondary">Suspend</button>
+    </form>
+    <form method="post" action="{% url 'moderation:resolve_report' report.pk %}" style="display:inline">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="none">
+      <button type="submit" class="secondary">Dismiss</button>
+    </form>
+  </div>
+{% endfor %}
+{% endblock %}

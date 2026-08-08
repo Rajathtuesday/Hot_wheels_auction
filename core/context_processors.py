@@ -19,3 +19,12 @@ def pending_review_count(request):
         return {"pending_review_count": 0}
     from listings.models import Listing
     return {"pending_review_count": Listing.objects.filter(status="pending_approval").count()}
+
+
+def open_reports_count(request):
+    """Feeds the "Reports (N)" nav badge -- same reasoning and same
+    zero-query-for-non-staff shape as pending_review_count above."""
+    if not getattr(request.user, "is_staff", False):
+        return {"open_reports_count": 0}
+    from moderation.models import Report
+    return {"open_reports_count": Report.objects.filter(status="open").count()}

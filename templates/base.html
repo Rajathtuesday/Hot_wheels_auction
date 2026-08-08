@@ -20,6 +20,7 @@
       {% if user.is_staff %}
         <a href="{% url 'listings:pending_review' %}">Review listings{% if pending_review_count %} ({{ pending_review_count }}){% endif %}</a>
         <a href="{% url 'listings:closed_results' %}">Auction results</a>
+        <a href="{% url 'moderation:reports' %}">Reports{% if open_reports_count %} ({{ open_reports_count }}){% endif %}</a>
       {% endif %}
       <a href="{% url 'accounts:logout' %}">Log out ({{ user.phone }})</a>
     {% else %}

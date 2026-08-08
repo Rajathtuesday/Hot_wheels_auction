@@ -314,8 +314,11 @@ closed-auctions page (search + status filter, proven N+1-safe) and a public
 past-auctions page (title search only, a short `confirmation_code` instead
 of the sequential id, no phone numbers) so buyers can look up a specific
 past sale without exposing enumerable IDs; member reporting with
-warn/suspend, plus direct admin suspend/ban independent of a report; account
-suspension is enforced, not just recorded; Turnstile + dual rate limiting on
+warn/suspend, a staff front-end queue for resolving open reports
+(`moderation:reports`, with a nav badge, same shape as the listing review
+queue -- previously only resolvable through raw Django admin), plus direct
+admin suspend/ban independent of a report; account suspension is enforced,
+not just recorded; Turnstile + dual rate limiting on
 the bid endpoint; honeypot fields; hashed (UUID) public URLs; a persisted,
 admin-browsable log of every significant event; a swappable theme layer.
 

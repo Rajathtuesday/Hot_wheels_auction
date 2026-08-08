@@ -148,6 +148,7 @@ TEMPLATES = [
                 "django.contrib.messages.context_processors.messages",
                 "core.context_processors.turnstile",
                 "core.context_processors.pending_review_count",
+                "core.context_processors.open_reports_count",
             ],
         },
     },
