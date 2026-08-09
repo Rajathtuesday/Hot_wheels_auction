@@ -6,6 +6,7 @@ from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.utils import timezone
 
+from core.services.resend_client import send_otp_email
 from core.services.whatsapp_client import send_whatsapp_otp
 from ..models import MemberStanding, PhoneOTP, User
 
@@ -37,9 +38,16 @@ class OTPTooManyAttempts(Exception):
 RESEND_COOLDOWN = timedelta(seconds=30)
 
 
-def request_otp(phone: str, ip: str = "") -> PhoneOTP:
-    """Generate and "send" (see core.services.whatsapp_client) a fresh OTP
-    code for a phone number.
+def request_otp(phone: str, ip: str = "", email: str = "") -> PhoneOTP:
+    """Generate and "send" (see core.services.whatsapp_client, or
+    core.services.resend_client when settings.OTP_DELIVERY_CHANNEL ==
+    "email") a fresh OTP code for a phone number.
+
+    `email` is only used (and only required by the caller) when the
+    delivery channel is "email" -- a temporary stand-in for testers while
+    real WhatsApp sending isn't set up yet. It's persisted on the PhoneOTP
+    row purely for support traceability ("what address did we actually
+    send this to"), the same reasoning as requested_ip below.
 
     Enforces a short cooldown (RESEND_COOLDOWN) against the SAME phone
     requesting another code while an unconsumed one is still outstanding --
@@ -66,8 +74,12 @@ def request_otp(phone: str, ip: str = "") -> PhoneOTP:
         code_hash=make_password(code),
         expires_at=timezone.now() + timedelta(minutes=settings.OTP_VALIDITY_MINUTES),
         requested_ip=ip,
+        email=email,
     )
-    send_whatsapp_otp(phone, code)
+    if settings.OTP_DELIVERY_CHANNEL == "email":
+        send_otp_email(email, code)
+    else:
+        send_whatsapp_otp(phone, code)
     return otp
 
 

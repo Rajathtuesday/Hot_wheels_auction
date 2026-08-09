@@ -1,6 +1,7 @@
 # accounts/views.py
 import logging
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
@@ -50,7 +51,7 @@ def request_otp_view(request):
                 form.add_error(None, "Verification failed, please try again.")
             else:
                 try:
-                    request_otp(phone, ip=get_client_ip(request))
+                    request_otp(phone, ip=get_client_ip(request), email=form.cleaned_data.get("email", ""))
                     logger.info("OTP request for %s accepted, redirecting to verify", phone)
                     # Phone numbers start with "+", which a raw f-string into
                     # a query string would leave unescaped -- "+" decodes as
@@ -71,7 +72,7 @@ def request_otp_view(request):
             logger.warning("OTP request form failed validation: %s", form.errors.as_text())
     else:
         form = RequestOTPForm()
-    return render(request, "accounts/request_otp.html", {"form": form})
+    return render(request, "accounts/request_otp.html", {"form": form, "otp_channel": settings.OTP_DELIVERY_CHANNEL})
 
 
 @ratelimit(key="ip", rate="20/h", block=True)

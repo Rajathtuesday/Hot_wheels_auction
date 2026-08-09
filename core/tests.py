@@ -5,6 +5,7 @@ from django.template import Context, Template
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
+from core.services.resend_client import send_otp_email
 from core.services.whatsapp_client import send_sale_notification, send_whatsapp_otp, send_win_notification
 from core.templatetags.upi_qr import build_upi_uri, upi_qr_code
 
@@ -76,6 +77,50 @@ class SendWhatsappOTPTests(TestCase):
         import requests
         with patch("core.services.whatsapp_client.requests.post", side_effect=requests.RequestException("network error")):
             result = send_whatsapp_otp("+919876543210", "123456")
+
+        self.assertFalse(result)
+
+
+class SendOtpEmailTests(TestCase):
+    """core.services.resend_client.send_otp_email -- the temporary
+    Resend-based OTP channel used while settings.OTP_DELIVERY_CHANNEL ==
+    "email", standing in for testers before WhatsApp is registered."""
+
+    @override_settings(DEBUG=True)
+    def test_debug_mode_never_makes_a_real_call(self):
+        with patch("core.services.resend_client.requests.post") as mock_post:
+            result = send_otp_email("tester@example.com", "123456")
+
+        self.assertTrue(result)
+        mock_post.assert_not_called()
+
+    @override_settings(DEBUG=False, RESEND_API_KEY="", RESEND_FROM_EMAIL="")
+    def test_returns_false_with_no_credentials_configured(self):
+        with patch("core.services.resend_client.requests.post") as mock_post:
+            result = send_otp_email("tester@example.com", "123456")
+
+        self.assertFalse(result)
+        mock_post.assert_not_called()
+
+    @override_settings(DEBUG=False, RESEND_API_KEY="test-key", RESEND_FROM_EMAIL="otp@example.com")
+    def test_sends_the_code_in_the_email_body(self):
+        with patch("core.services.resend_client.requests.post") as mock_post:
+            mock_post.return_value.raise_for_status.return_value = None
+            result = send_otp_email("tester@example.com", "654321")
+
+        self.assertTrue(result)
+        _, kwargs = mock_post.call_args
+        self.assertEqual(kwargs["headers"]["Authorization"], "Bearer test-key")
+        self.assertEqual(kwargs["json"]["from"], "otp@example.com")
+        self.assertEqual(kwargs["json"]["to"], ["tester@example.com"])
+        self.assertIn("654321", kwargs["json"]["text"])
+        self.assertIn("654321", kwargs["json"]["subject"])
+
+    @override_settings(DEBUG=False, RESEND_API_KEY="test-key", RESEND_FROM_EMAIL="otp@example.com")
+    def test_a_failed_request_returns_false_not_an_exception(self):
+        import requests
+        with patch("core.services.resend_client.requests.post", side_effect=requests.RequestException("network error")):
+            result = send_otp_email("tester@example.com", "123456")
 
         self.assertFalse(result)
 

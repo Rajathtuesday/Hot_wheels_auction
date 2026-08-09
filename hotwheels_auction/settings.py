@@ -83,6 +83,19 @@ WHATSAPP_WIN_TEMPLATE_NAME = os.environ.get("WHATSAPP_WIN_TEMPLATE_NAME", "aucti
 WHATSAPP_SALE_TEMPLATE_NAME = os.environ.get("WHATSAPP_SALE_TEMPLATE_NAME", "auction_sold")
 
 # =====================================================
+# OTP DELIVERY CHANNEL -- "whatsapp" (default, real channel) or "email"
+# (temporary stand-in via Resend, for testers, while the Meta WhatsApp
+# Business Platform registration above is still pending). Only the OTP
+# send path is affected -- win/sale notifications stay on WhatsApp
+# regardless, this switch has no opinion on those. Flip back to "whatsapp"
+# by just unsetting/removing this env var once real WhatsApp sending works;
+# no code change either direction. See core.services.resend_client.
+# =====================================================
+OTP_DELIVERY_CHANNEL = os.environ.get("OTP_DELIVERY_CHANNEL", "whatsapp")
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
+RESEND_FROM_EMAIL = os.environ.get("RESEND_FROM_EMAIL", "")
+
+# =====================================================
 # RAZORPAY (Phase 2 -- payments/escrow, not wired into any app yet, just
 # the account identity being made available). Read from env, never
 # hardcoded -- this is what makes "MVP/closed testing runs through

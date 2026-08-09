@@ -2,6 +2,7 @@
 import re
 
 from django import forms
+from django.conf import settings
 
 from core.forms import HoneypotMixin
 from .models import User
@@ -11,7 +12,19 @@ UPI_ID_RE = re.compile(r"^[\w.-]+@[\w]+$")
 
 class RequestOTPForm(HoneypotMixin, forms.Form):
     phone = forms.CharField(max_length=15, help_text="E.164 format, e.g. +919876543210.")
+    # Only actually required while settings.OTP_DELIVERY_CHANNEL == "email"
+    # (see accounts.services.otp_service) -- the temporary Resend-based
+    # testing channel used before WhatsApp is registered. Left as a plain
+    # optional field otherwise so this form doesn't change shape depending
+    # on settings when the real (default) WhatsApp channel is active.
+    email = forms.EmailField(required=False, help_text="Where to send your code -- WhatsApp isn't wired up yet for testing.")
     turnstile_token = forms.CharField(widget=forms.HiddenInput)
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if settings.OTP_DELIVERY_CHANNEL == "email" and not cleaned_data.get("email"):
+            self.add_error("email", "Email is required while OTP testing is in email mode.")
+        return cleaned_data
 
 
 class VerifyOTPForm(forms.Form):

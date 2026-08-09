@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -44,6 +44,7 @@ class RequestOTPViewRedirectTests(TestCase):
     since the test client posts a phone string directly, never through
     this redirect). QueryDict.urlencode() fixes it."""
 
+    @override_settings(OTP_DELIVERY_CHANNEL="whatsapp")
     def test_redirect_preserves_the_full_phone_number_including_the_plus(self):
         with patch("accounts.views.verify_turnstile", return_value=True):
             res = self.client.post(reverse("accounts:request_otp"), {
@@ -53,6 +54,7 @@ class RequestOTPViewRedirectTests(TestCase):
         self.assertEqual(res.status_code, 302)
         self.assertIn(f"phone={PHONE.replace('+', '%2B')}", res.url)
 
+    @override_settings(OTP_DELIVERY_CHANNEL="whatsapp")
     def test_the_verify_page_after_redirect_has_the_correct_phone_prefilled(self):
         with patch("accounts.views.verify_turnstile", return_value=True):
             redirect_res = self.client.post(reverse("accounts:request_otp"), {
@@ -63,7 +65,45 @@ class RequestOTPViewRedirectTests(TestCase):
         self.assertContains(redirect_res, PHONE)
 
 
+class RequestOTPEmailChannelTests(TestCase):
+    """The temporary email-delivery path through request_otp_view itself
+    (not just the service layer above) -- settings.OTP_DELIVERY_CHANNEL ==
+    "email" makes the email field actually required, and routes the send
+    through Resend instead of WhatsApp."""
+
+    @override_settings(OTP_DELIVERY_CHANNEL="email")
+    def test_email_is_required_when_channel_is_email(self):
+        with patch("accounts.views.verify_turnstile", return_value=True):
+            res = self.client.post(reverse("accounts:request_otp"), {
+                "phone": PHONE, "turnstile_token": "test-token",
+            })
+
+        self.assertEqual(res.status_code, 200)  # re-rendered form, not a redirect
+        self.assertFormError(res.context["form"], "email", "Email is required while OTP testing is in email mode.")
+
+    @override_settings(OTP_DELIVERY_CHANNEL="email")
+    def test_valid_submission_with_email_sends_via_resend_and_redirects(self):
+        with patch("accounts.views.verify_turnstile", return_value=True), \
+             patch("accounts.services.otp_service.send_otp_email") as mock_email:
+            res = self.client.post(reverse("accounts:request_otp"), {
+                "phone": PHONE, "email": "tester@example.com", "turnstile_token": "test-token",
+            })
+
+        self.assertEqual(res.status_code, 302)
+        mock_email.assert_called_once()
+
+    @override_settings(OTP_DELIVERY_CHANNEL="whatsapp")
+    def test_email_field_not_required_on_the_default_whatsapp_channel(self):
+        with patch("accounts.views.verify_turnstile", return_value=True):
+            res = self.client.post(reverse("accounts:request_otp"), {
+                "phone": PHONE, "turnstile_token": "test-token",
+            })
+
+        self.assertEqual(res.status_code, 302)
+
+
 class OTPServiceTests(TestCase):
+    @override_settings(OTP_DELIVERY_CHANNEL="whatsapp")
     def test_request_otp_sends_via_whatsapp(self):
         with patch("accounts.services.otp_service.send_whatsapp_otp") as mock_send:
             otp = request_otp(PHONE, ip="127.0.0.1")
@@ -72,6 +112,22 @@ class OTPServiceTests(TestCase):
         called_phone, called_code = mock_send.call_args[0]
         self.assertEqual(called_phone, PHONE)
         self.assertTrue(check_password(called_code, otp.code_hash))
+
+    @override_settings(OTP_DELIVERY_CHANNEL="email")
+    def test_request_otp_sends_via_email_when_channel_is_email(self):
+        """settings.OTP_DELIVERY_CHANNEL == "email" -- the temporary
+        Resend-based testing channel (see core.services.resend_client),
+        used while WhatsApp isn't registered yet."""
+        with patch("accounts.services.otp_service.send_otp_email") as mock_email, \
+             patch("accounts.services.otp_service.send_whatsapp_otp") as mock_whatsapp:
+            otp = request_otp(PHONE, ip="127.0.0.1", email="tester@example.com")
+
+        mock_email.assert_called_once()
+        mock_whatsapp.assert_not_called()
+        called_email, called_code = mock_email.call_args[0]
+        self.assertEqual(called_email, "tester@example.com")
+        self.assertTrue(check_password(called_code, otp.code_hash))
+        self.assertEqual(otp.email, "tester@example.com")
 
     def test_verify_with_correct_code_creates_a_new_user_and_standing(self):
         _make_otp("123456")

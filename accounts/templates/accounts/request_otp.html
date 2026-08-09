@@ -13,6 +13,14 @@
     <span class="section-hint">{{ form.phone.help_text }}</span>
     {{ form.phone.errors }}
   </p>
+  {% if otp_channel == "email" %}
+  <p>
+    <label for="{{ form.email.id_for_label }}">Email</label>
+    {{ form.email }}
+    <span class="section-hint">We're testing with email delivery for now -- your code goes here instead of WhatsApp.</span>
+    {{ form.email.errors }}
+  </p>
+  {% endif %}
   {{ form.website }}
   <input type="hidden" name="turnstile_token" id="turnstile_token" value="">
   <div class="cf-turnstile" data-sitekey="{{ TURNSTILE_SITE_KEY }}" data-callback="onTurnstile"></div>

@@ -103,6 +103,7 @@ class PhoneOTP(models.Model):
     expires_at = models.DateTimeField()
     consumed_at = models.DateTimeField(null=True, blank=True, help_text="Set once used. A consumed code can never be replayed.")
     requested_ip = models.GenericIPAddressField(null=True, blank=True)
+    email = models.EmailField(blank=True, help_text="Only set when settings.OTP_DELIVERY_CHANNEL == 'email' -- the temporary Resend-based delivery channel used before WhatsApp is registered.")
 
     created_at = models.DateTimeField(auto_now_add=True)
 
