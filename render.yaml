@@ -87,11 +87,24 @@ services:
     runtime: python
     plan: free
     autoDeploy: false
-    buildCommand: "pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate"
+    # create_superuser_if_missing is a no-op once DJANGO_SUPERUSER_PHONE
+    # already has an account, safe to leave running on every deploy --
+    # exists because Render's free tier gives no shell/one-off-job access
+    # to run `createsuperuser` interactively. See its own docstring.
+    buildCommand: "pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate && python manage.py create_superuser_if_missing"
     startCommand: "gunicorn hotwheels_auction.wsgi:application"
     envVarGroups:
       - hotwheels-shared
     envVars:
+      # Set these three in the dashboard, then remove DJANGO_SUPERUSER_PASSWORD
+      # (leave the phone one) after your first successful admin login, so the
+      # plaintext password doesn't sit in Render's env var config indefinitely.
+      - key: DJANGO_SUPERUSER_PHONE
+        sync: false
+      - key: DJANGO_SUPERUSER_PASSWORD
+        sync: false
+      - key: DJANGO_SUPERUSER_USERNAME
+        sync: false
       - key: DJANGO_ALLOWED_HOSTS
         fromService:
           type: web

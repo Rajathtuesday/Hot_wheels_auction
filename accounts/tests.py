@@ -1,9 +1,11 @@
 # accounts/tests.py
+import os
 from datetime import timedelta
 from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
+from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -428,3 +430,38 @@ class MemberStandingSuspensionTests(TestCase):
 
         self.standing.refresh_from_db()
         self.assertFalse(self.standing.is_suspended)
+
+
+class CreateSuperuserIfMissingCommandTests(TestCase):
+    """The create_superuser_if_missing management command -- bootstraps one
+    admin account from env vars on hosts (Render's free tier included) with
+    no shell/one-off-job access to run `createsuperuser` interactively."""
+
+    def test_does_nothing_when_env_vars_are_unset(self):
+        call_command("create_superuser_if_missing")
+
+        self.assertFalse(User.objects.exists())
+
+    def test_creates_a_staff_superuser_that_can_authenticate_by_phone(self):
+        with patch.dict(os.environ, {
+            "DJANGO_SUPERUSER_PHONE": PHONE,
+            "DJANGO_SUPERUSER_PASSWORD": "a-real-strong-password-123!",
+        }):
+            call_command("create_superuser_if_missing")
+
+        user = User.objects.get(phone=PHONE)
+        self.assertTrue(user.is_staff)
+        self.assertTrue(user.is_superuser)
+        self.assertTrue(user.check_password("a-real-strong-password-123!"))
+
+    def test_is_a_no_op_the_second_time_it_runs(self):
+        with patch.dict(os.environ, {
+            "DJANGO_SUPERUSER_PHONE": PHONE,
+            "DJANGO_SUPERUSER_PASSWORD": "first-password-123!",
+        }):
+            call_command("create_superuser_if_missing")
+            call_command("create_superuser_if_missing")  # must not error or overwrite
+
+        self.assertEqual(User.objects.filter(phone=PHONE).count(), 1)
+        user = User.objects.get(phone=PHONE)
+        self.assertTrue(user.check_password("first-password-123!"))
