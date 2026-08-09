@@ -3,7 +3,7 @@
 A phone+OTP auction platform for the (currently WhatsApp/Facebook-scattered)
 India Hot Wheels collector community. MVP (listings + bidding, no money
 moving) plus a full Razorpay escrow engine (built and tested, currently
-switched off — see "Payment mode" below) — see `DJANGO_APPS_AND_MODELS_PLAN.md`
+switched off - see "Payment mode" below) - see `DJANGO_APPS_AND_MODELS_PLAN.md`
 for the original design and `TESTING_PHASE2_PAYMENTS.md` for how to exercise
 the payments app, including a live signed-webhook test against a real running
 server.
@@ -149,7 +149,7 @@ latency. `listings/management/commands/close_expired_listings.py` uses the
 identical lock for the same reason, from the other direction.
 
 Every public-facing listing/bid URL is keyed on `Listing.public_id` (a
-UUID), never the sequential integer `id` — see that field's docstring in
+UUID), never the sequential integer `id` - see that field's docstring in
 `listings/models.py`. Internally (FKs, joins, `place_bid()`'s own
 `listing_id` parameter) everything still uses the plain integer id; the
 UUID only exists at the URL/API boundary, translated once per request,
@@ -161,12 +161,12 @@ small integers.
 - **Photo uploads are never trusted as images just because they claim to
   be one.** `listings/services/photo_service.py::process_uploaded_photo()`
   decodes every upload with Pillow and re-encodes a brand-new file from
-  the decoded pixels — this is what actually rejects a malicious file
+  the decoded pixels - this is what actually rejects a malicious file
   disguised as a `.jpg` (including SVG, the classic image-based XSS
   vector, which Pillow can't decode at all and so is rejected outright),
   strips all EXIF/ICC metadata, and compresses/downscales the result
   (capped at 1600px, quality 82, 8MB input limit). A listing's photos are
-  validated *before* the listing itself is ever written to the database —
+  validated *before* the listing itself is ever written to the database -
   see `listing_service.submit_listing()`'s docstring for why order matters
   there.
 - **Phone numbers are never shown to other members outside one gated
@@ -203,14 +203,14 @@ python manage.py runserver
 them:**
 - `DJANGO_SECRET_KEY` must be a real, stable value, not left blank. Left
   blank, `settings.py` falls back to generating a fresh random one on
-  every process start — which means every time the dev server
+  every process start - which means every time the dev server
   auto-reloads (i.e. constantly, while editing), every existing session
   cookie and CSRF token silently becomes invalid, and every POST starts
   failing with a 403 that has nothing to do with the code you just
   changed. Generate one with
   `python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"`.
 - `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` need real values for
-  registration to actually complete locally — an empty site key means the
+  registration to actually complete locally - an empty site key means the
   Turnstile widget never produces a token, so verification always fails.
   Cloudflare publishes official dummy keys that always pass, made exactly
   for this: site key `1x00000000000000000000AA`, secret key
@@ -226,28 +226,28 @@ account.
 
 **`python manage.py seed_demo_data`** populates the database with 4 demo
 members (phones `+919000000101`–`104`) and 5 listings covering every
-status — one live with real bids, one closing in 90 seconds (to watch the
+status - one live with real bids, one closing in 90 seconds (to watch the
 countdown), one sitting in the approval queue, one closed & sold, one
-closed & unsold — plus an open moderation report. Safe to re-run any time,
+closed & unsold - plus an open moderation report. Safe to re-run any time,
 upserts rather than duplicating.
 
 **Logs**, beyond the console: `/admin/auditlog/logentry/` has a persisted,
-searchable, filterable copy of every `hotwheels_auction.*` log line —
+searchable, filterable copy of every `hotwheels_auction.*` log line -
 survives a server restart, which the console does not.
 
 ## Deployment
 
-Deploys to **Render** via `render.yaml` (a Blueprint — web service + a free
+Deploys to **Render** via `render.yaml` (a Blueprint - web service + a free
 Postgres instance + three Cron Jobs, one per minute, for
 `close_expired_listings`/`expire_unpaid_wins`/`release_pending_payouts`).
 `gunicorn`, `dj-database-url`, `psycopg2-binary`, and `whitenoise` were
 already in `requirements.txt` before this was ever actually deployed
-anywhere — the app itself was deployment-ready from early on, it just took a
+anywhere - the app itself was deployment-ready from early on, it just took a
 while to get a host.
 
 **CI/CD** (`.github/workflows/ci.yml`): every push/PR runs the full test
 suite. On a push to `main`, *only after tests pass*, a second job calls
-Render's Deploy Hook to trigger the actual deploy — `render.yaml` has
+Render's Deploy Hook to trigger the actual deploy - `render.yaml` has
 `autoDeploy: false` on the web service specifically so this hook is the only
 thing that can trigger one, meaning a broken `main` never reaches
 production. Set the `RENDER_DEPLOY_HOOK_URL` GitHub Actions secret (Render
@@ -255,21 +255,21 @@ dashboard → the web service → Settings → Deploy Hook) once the Blueprint's
 first deploy exists.
 
 **Uploaded photos need R2, not local disk, anywhere that isn't a laptop.**
-Render (like most PaaS hosts) wipes local disk on every redeploy — real
+Render (like most PaaS hosts) wipes local disk on every redeploy - real
 testers' uploaded listing photos would silently vanish the next push if
 `R2_*` env vars aren't set. `STORAGES["default"]` in `settings.py` switches
 to Cloudflare R2 automatically once `R2_ACCOUNT_ID`/`R2_ACCESS_KEY_ID`/
 `R2_SECRET_ACCESS_KEY`/`R2_BUCKET_NAME` are all present (see
-`.env.example`), falling back to plain disk otherwise — local dev is
+`.env.example`), falling back to plain disk otherwise - local dev is
 unaffected either way.
 
 `DJANGO_CSRF_TRUSTED_ORIGINS` needs setting manually once the real
-`*.onrender.com` host (or a custom domain) is known — `render.yaml` can't
+`*.onrender.com` host (or a custom domain) is known - `render.yaml` can't
 derive `https://<host>` from Render's own `fromService` host substitution,
 so this is the one env var that has to be set by hand in the dashboard after
 the first deploy. Without it, every real POST (login, bidding, listing
 submission) fails CSRF verification the moment this is live on a real
-domain — not something local dev ever catches, since it never goes through
+domain - not something local dev ever catches, since it never goes through
 a reverse proxy.
 
 ## Testing
@@ -295,11 +295,11 @@ the console, `/admin/auditlog/`) when a webhook doesn't land.
 ## What's built vs. what's still ahead
 
 **Built (MVP):** phone+OTP login with a mandatory second registration step
-(name, email, city, address, pincode — gated centrally by
+(name, email, city, address, pincode - gated centrally by
 `core.middleware.ProfileCompletionMiddleware`, enforced again independently
 in the bid/listing services as defense-in-depth), which doubles afterward as
 a self-service "My profile" edit page (same view/form/template, no separate
-edit flow, see `accounts.views.complete_profile_view`'s docstring) —
+edit flow, see `accounts.views.complete_profile_view`'s docstring) -
 including WhatsApp number and UPI ID, both optional; a "My wins" page
 (`listings:my_wins`) showing everything a member has actually won with a
 per-item "next step" link (pay the seller directly in `direct_upi` mode, or
@@ -328,19 +328,19 @@ not just recorded; Turnstile + dual rate limiting on
 the bid endpoint; honeypot fields; hashed (UUID) public URLs; a persisted,
 admin-browsable log of every significant event; a swappable theme layer.
 
-**Built (direct UPI mode — the current live default, see "Payment mode"
+**Built (direct UPI mode - the current live default, see "Payment mode"
 above):** contact info (phone/WhatsApp, plus the seller's UPI ID once
 they've added one) releases to the buyer the moment a listing closes sold,
 same as this project's original MVP behavior; a seller adds their UPI ID
 lazily, the first time something of theirs sells, reused for every sale
 after; no Razorpay involved at all in this mode.
 
-**Built (Phase 2 — Razorpay escrow payments, currently switched off, see
+**Built (Phase 2 - Razorpay escrow payments, currently switched off, see
 "Payment mode" above):** a `Payment` created the
 moment a listing closes sold, with a Razorpay Payment Link sent straight to
 the buyer; a signature-verified webhook (`payment.captured`/`payment.failed`/
 `account.*`) that's the *only* place `contact_released_at` gets set for a
-real sale — buyer and seller can no longer see each other's contact info
+real sale - buyer and seller can no longer see each other's contact info
 until money is actually confirmed held, closing the "just settle directly
 and skip payment" gap that existed if contact released at close; an unpaid
 win past its 48h window automatically cascades to the next-highest bidder
@@ -351,7 +351,7 @@ scheduled paths are self-healing the same way the listing close job is
 (bulk cron command + lazy capped fallback). A seller payout-KYC form
 (`payments:payout_setup`) collects PAN + bank details and submits them
 straight to Razorpay Route (`create_linked_account` + the settlement
-product-configuration call) — never stored locally, only Razorpay's own
+product-configuration call) - never stored locally, only Razorpay's own
 account id comes back; `account.*` webhook events keep that account's
 status current, and `release_if_due()` only ever pays out to one Razorpay
 has actually finished reviewing (`status == "activated"`), not just one
@@ -361,14 +361,14 @@ link, escrow/payout status, and amount breakdown, role-aware for whichever
 party is looking. Either party can raise one `Dispute` per payment while
 it's held (`payments:raise_dispute`), which immediately pauses the
 auto-release clock. Tested end-to-end including a real signed webhook
-through a live ngrok tunnel, not just mocks — see
+through a live ngrok tunnel, not just mocks - see
 `TESTING_PHASE2_PAYMENTS.md`.
 
 **Not built yet:** admin resolution of a raised `Dispute` (refund to buyer
-vs. release to seller) — needs a Razorpay refund API call that doesn't
+vs. release to seller) - needs a Razorpay refund API call that doesn't
 exist yet in `razorpay_client.py`; a raised dispute is visible in Django
 admin today but needs manual handling. Handling for
-`fund_account.validation.*` webhook events (bank penny-drop verification) —
+`fund_account.validation.*` webhook events (bank penny-drop verification) -
 `account.*` status tracking already answers "is this seller's KYC good
 enough to pay," which was the more pressing question. A dedicated "my
 wins" list page (the payment-status page is reachable from the relevant
