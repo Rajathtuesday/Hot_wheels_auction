@@ -21,7 +21,8 @@ register/login/close flow stays fully testable, at zero cost, with no WhatsApp
 credentials configured at all.
 
 The exact template payload shapes below (particularly the OTP button component,
-used for WhatsApp's one-tap autofill on Android) are a best-effort against Meta's
+a "copy code" button -- appropriate here since this is a website, not a native
+app that could use one-tap autofill) are a best-effort against Meta's
 public Cloud API docs, not yet exercised against a real approved template -- verify
 against https://developers.facebook.com/docs/whatsapp/cloud-api/guides/send-message-templates
 before the first real send of each one. Meta has changed template requirements
@@ -87,9 +88,12 @@ def send_whatsapp_otp(phone: str, code: str) -> bool:
     """
     components = [
         {"type": "body", "parameters": [{"type": "text", "text": code}]},
-        # One-tap autofill on Android -- the button's own parameter must
-        # repeat the code (Meta's template spec, not this function's choice).
-        {"type": "button", "sub_type": "url", "index": "0", "parameters": [{"type": "text", "text": code}]},
+        # "Copy code" button, not one-tap autofill -- autofill only works
+        # from inside a native Android app (needs the app's package name +
+        # signature hash registered on the template button), which doesn't
+        # apply here since this is a website. Copy-code just puts the code
+        # on the clipboard, works from any device.
+        {"type": "button", "sub_type": "copy_code", "index": "0", "parameters": [{"type": "coupon_code", "coupon_code": code}]},
     ]
     return _send_template_message(phone, settings.WHATSAPP_OTP_TEMPLATE_NAME, components, log_label="OTP")
 
